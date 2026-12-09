@@ -21,6 +21,7 @@ done
 for feed in packages luci routing telephony; do
 	if [ -d "feeds/$feed/.git" ]; then
 		git -C "feeds/$feed" checkout -q -- . || true
+		git -C "feeds/$feed" clean -qfdx || true
 	fi
 done
 
