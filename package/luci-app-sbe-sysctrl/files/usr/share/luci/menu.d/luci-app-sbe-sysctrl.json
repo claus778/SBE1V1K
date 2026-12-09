@@ -1,0 +1,13 @@
+{
+	"admin/system/sbe_sysctrl": {
+		"title": "CPU 调频与风扇",
+		"order": 45,
+		"action": {
+			"type": "view",
+			"path": "system/sbe_sysctrl"
+		},
+		"depends": {
+			"acl": [ "luci-app-sbe-sysctrl" ]
+		}
+	}
+}

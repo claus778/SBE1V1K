@@ -1,0 +1,14 @@
+{
+	"luci-app-sbe-sysctrl": {
+		"description": "Grant access to SBE1V1K CPU frequency and PWM fan control",
+		"read": {
+			"ubus": {
+				"luci.sbe_sysctrl": [ "status" ]
+			},
+			"uci": [ "sbe_sysctrl" ]
+		},
+		"write": {
+			"uci": [ "sbe_sysctrl" ]
+		}
+	}
+}

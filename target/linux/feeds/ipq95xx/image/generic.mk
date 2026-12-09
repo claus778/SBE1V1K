@@ -139,6 +139,7 @@ define Device/askey_sbe1v1k
 	IMAGE_SIZE := 1g
 	DEVICE_PACKAGES := kmod-ath12k orangeyoo-sbe1v1k-firmware-qcn9224 \
 		orangeyoo-sbe1v1k-bdf sbe-pppoe-padt sbe1v1k-fixes \
+		luci-app-sbe-sysctrl \
 		kmod-hwmon-pwmfan kmod-leds-pwm kmod-qca-nss-ecm-standard \
 		-kmod-qca-nss-eip -kmod-qca-nss-eip-crypto -kmod-qca-nss-eip-ipsec \
 		-kmod-ata-core -kmod-ata-ahci -kmod-ata-ahci-platform \

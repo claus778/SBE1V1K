@@ -1,0 +1,41 @@
+#!/bin/sh
+# Thermal safety guard for manual PWM fan mode:
+# Forces full speed (PWM=255) if any SoC thermal sensor reaches >= 85 C,
+# and restores the user's manual PWM once temperatures drop below 75 C.
+
+PWM_FILE="$1"
+TARGET_PWM="$2"
+HIGH_MC=85000
+SAFE_MC=75000
+OVERRIDE=0
+
+[ -w "$PWM_FILE" ] || exit 0
+
+get_max_temp() {
+	local z t max=0
+	for z in /sys/class/thermal/thermal_zone*/temp; do
+		[ -r "$z" ] || continue
+		t="$(cat "$z" 2>/dev/null)"
+		case "$t" in
+			''|*[!0-9-]*) continue ;;
+		esac
+		[ "$t" -gt "$max" ] && max="$t"
+	done
+	echo "$max"
+}
+
+while true; do
+	temp="$(get_max_temp)"
+	if [ "$temp" -ge "$HIGH_MC" ]; then
+		if [ "$OVERRIDE" -eq 0 ]; then
+			OVERRIDE=1
+			logger -t sbe-fan-guard "SoC temp ${temp}mC >= ${HIGH_MC}mC, forcing fan PWM=255"
+		fi
+		echo 255 > "$PWM_FILE" 2>/dev/null || true
+	elif [ "$OVERRIDE" -eq 1 ] && [ "$temp" -le "$SAFE_MC" ]; then
+		OVERRIDE=0
+		logger -t sbe-fan-guard "SoC temp ${temp}mC <= ${SAFE_MC}mC, restoring manual PWM=${TARGET_PWM}"
+		echo "$TARGET_PWM" > "$PWM_FILE" 2>/dev/null || true
+	fi
+	sleep 5
+done

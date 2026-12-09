@@ -1,0 +1,133 @@
+'use strict';
+
+import { glob, readfile } from 'fs';
+
+function read_str(path) {
+	const s = readfile(path);
+	return s ? trim(s) : null;
+}
+
+function read_int(path) {
+	const s = read_str(path);
+	if (s == null || !match(s, /^-?[0-9]+$/))
+		return null;
+	return +s;
+}
+
+function read_words(path) {
+	const s = read_str(path);
+	if (!s)
+		return [];
+	return filter(split(s, /\s+/), w => length(w) > 0);
+}
+
+function get_cpu_status() {
+	let base = '/sys/devices/system/cpu/cpufreq/policy0';
+	if (read_str(`${base}/scaling_cur_freq`) == null)
+		base = '/sys/devices/system/cpu/cpu0/cpufreq';
+
+	const cur_freq = read_int(`${base}/scaling_cur_freq`);
+	if (cur_freq == null)
+		return { available: false };
+
+	const freqs = map(read_words(`${base}/scaling_available_frequencies`), f => +f);
+
+	return {
+		available: true,
+		cur_freq,
+		min_freq: read_int(`${base}/scaling_min_freq`),
+		max_freq: read_int(`${base}/scaling_max_freq`),
+		hw_min_freq: read_int(`${base}/cpuinfo_min_freq`),
+		hw_max_freq: read_int(`${base}/cpuinfo_max_freq`),
+		governor: read_str(`${base}/scaling_governor`),
+		available_governors: read_words(`${base}/scaling_available_governors`),
+		available_frequencies: freqs
+	};
+}
+
+function get_thermal_and_fan_status() {
+	let max_temp = null;
+	let fan_zone_temp = null;
+	let fan_policy = null;
+	let active_trips = [];
+	const sensors = [];
+
+	for (let z in glob('/sys/class/thermal/thermal_zone*')) {
+		const type = read_str(`${z}/type`);
+		const temp = read_int(`${z}/temp`);
+		if (temp != null) {
+			if (max_temp == null || temp > max_temp)
+				max_temp = temp;
+			push(sensors, { name: type || z, temp });
+		}
+		if (type == 'top-glue-thermal') {
+			fan_zone_temp = temp;
+			fan_policy = read_str(`${z}/policy`);
+			for (let i = 0; i < 8; i++) {
+				const ttype = read_str(`${z}/trip_point_${i}_type`);
+				if (ttype == 'active') {
+					const ttemp = read_int(`${z}/trip_point_${i}_temp`);
+					if (ttemp != null)
+						push(active_trips, ttemp);
+				}
+			}
+		}
+	}
+
+	let rpm = null;
+	let pwm = null;
+	let fan_avail = false;
+	for (let h in glob('/sys/class/hwmon/hwmon*')) {
+		const name = read_str(`${h}/name`);
+		if (name == 'pwmfan' || name == 'pwm_fan' || name == 'pwm-fan') {
+			fan_avail = true;
+			rpm = read_int(`${h}/fan1_input`);
+			pwm = read_int(`${h}/pwm1`);
+			break;
+		}
+	}
+
+	let cur_state = null;
+	let max_state = null;
+	for (let c in glob('/sys/class/thermal/cooling_device*')) {
+		const type = read_str(`${c}/type`);
+		if (type == 'pwm-fan') {
+			fan_avail = true;
+			cur_state = read_int(`${c}/cur_state`);
+			max_state = read_int(`${c}/max_state`);
+			break;
+		}
+	}
+
+	return {
+		thermal: {
+			max_temp,
+			fan_zone_temp,
+			sensors
+		},
+		fan: {
+			available: fan_avail,
+			rpm,
+			pwm,
+			cur_state,
+			max_state,
+			policy: fan_policy,
+			active_trips
+		}
+	};
+}
+
+const methods = {
+	status: {
+		call: function() {
+			const tf = get_thermal_and_fan_status();
+			return {
+				cpu: get_cpu_status(),
+				thermal: tf.thermal,
+				fan: tf.fan
+			};
+		}
+	}
+};
+
+return { 'luci.sbe_sysctrl': methods };
