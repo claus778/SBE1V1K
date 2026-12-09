@@ -840,7 +840,9 @@ mac80211_hostapd_setup_base() {
 							HT40+) ht_capab="[HT40+]";;
 							HT40-) ht_capab="[HT40-]";;
 							*)
-								if [ "$channel" -lt 7 ]; then
+								if [ "$auto_channel" -gt 0 ]; then
+									ht_capab="[HT40+][HT40-]"
+								elif [ "$channel" -lt 7 ]; then
 									ht_capab="[HT40+]"
 								else
 									ht_capab="[HT40-]"
@@ -928,10 +930,23 @@ mac80211_hostapd_setup_base() {
 			fi
 		;;
 		VHT40|HE40|EHT40|UHR40)
-			if [ "$channel" -le 2 ]; then
+			if [ "$auto_channel" -gt 0 ]; then
+				idx=
+			elif [ "$band" = "2g" ]; then
+				case "$ht_capab" in
+					*"[HT40+]"*) idx=$(($channel + 2));;
+					*"[HT40-]"*) idx=$(($channel - 2));;
+					*)
+						if [ "$channel" -lt 7 ]; then
+							idx=$(($channel + 2))
+						else
+							idx=$(($channel - 2))
+						fi
+					;;
+				esac
+			elif [ "$channel" -le 2 ]; then
 				idx=$(($channel + 2))
 			else
-
 				case "$(( (($channel / 4) + $chan_ofs) % 2 ))" in
 					1) idx=$(($channel + 2));;
 					0) idx=$(($channel - 2));;
@@ -940,10 +955,6 @@ mac80211_hostapd_setup_base() {
 			enable_ac=1
 			vht_oper_chwidth=0
 			vht_center_seg0=$idx
-			if [ "$hwmode" = "a" ]; then
-				vht_oper_chwidth=0
-				vht_center_seg0=$idx
-			fi
 		;;
 		VHT80|HE80|EHT80|UHR80)
 			case "$(( (($channel / 4) + $chan_ofs) % 4 ))" in
@@ -1063,7 +1074,8 @@ mac80211_hostapd_setup_base() {
 		done
 
 		append base_cfg "vht_oper_chwidth=$vht_oper_chwidth" "$N"
-		append base_cfg "vht_oper_centr_freq_seg0_idx=$vht_center_seg0" "$N"
+		[ -n "$vht_center_seg0" ] && [ "$auto_channel" = 0 ] && \
+			append base_cfg "vht_oper_centr_freq_seg0_idx=$vht_center_seg0" "$N"
 
 		cap_rx_stbc=$((($vht_cap >> 8) & 7))
 		[ "$rx_stbc" -lt "$cap_rx_stbc" ] && cap_rx_stbc="$rx_stbc"
