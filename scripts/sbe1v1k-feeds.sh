@@ -1,17 +1,30 @@
 #!/bin/sh
-# Update OpenWrt 24.10 + QCA QSDK 14 feeds, apply SBE1V1K feed patches, and
-# install QCA NSS / Wi-Fi 7 (ath12k PPE-DS) / hostapd package overrides.
+# Update/index OpenWrt 24.10 + QCA QSDK 14 feeds, apply SBE1V1K feed patches,
+# and install QCA NSS / Wi-Fi 7 (ath12k PPE-DS) / hostapd package overrides.
+#
+# Usage: ./scripts/sbe1v1k-feeds.sh [--update]
 set -eu
 cd "$(dirname "$0")/.."
 
-# Ensure previously applied sbe-patches don't block git pull during feeds update
+FORCE_UPDATE=0
+if [ "${1:-}" = "--update" ]; then
+	FORCE_UPDATE=1
+fi
+
+NEED_CLONE=0
 for feed in packages luci routing telephony; do
-	if [ -d "feeds/$feed/.git" ]; then
-		git -C "feeds/$feed" checkout -q -- . || true
-	fi
+	[ -d "feeds/$feed/.git" ] || NEED_CLONE=1
 done
 
-./scripts/feeds update -a
+if [ "$FORCE_UPDATE" = 1 ] || [ "$NEED_CLONE" = 1 ]; then
+	# Ensure previously applied sbe-patches don't block git pull during feeds update
+	for feed in packages luci routing telephony; do
+		if [ -d "feeds/$feed/.git" ]; then
+			git -C "feeds/$feed" checkout -q -- . || true
+		fi
+	done
+	./scripts/feeds update -a
+fi
 
 for feed in packages luci; do
 	d="feeds/$feed"
@@ -25,7 +38,8 @@ for feed in packages luci; do
 			patch -d "$d" -p1 -s --no-backup-if-mismatch < "$p"
 			echo "feeds: $feed <- $(basename "$p")"
 		else
-			echo "feeds: WARNING $(basename "$p") did not apply cleanly to $feed (upstream may have changed); skipping" >&2
+			echo "feeds: ERROR $(basename "$p") failed to apply to $feed" >&2
+			exit 1
 		fi
 	done
 done
