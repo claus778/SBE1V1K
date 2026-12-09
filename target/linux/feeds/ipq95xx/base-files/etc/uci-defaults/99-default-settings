@@ -1,0 +1,13 @@
+#!/bin/sh
+# SBE1V1K safe defaults for mainline OpenWrt 24.10 + Argon theme.
+uci -q set system.@system[0].hostname='SBE1V1K'
+uci -q set system.ntp.enable_server='1'
+uci -q set system.@system[0].timezone='CST-8'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci commit system
+if [ -d /www/luci-static/argon ]; then
+	uci -q set luci.main.mediaurlbase='/luci-static/argon'
+	uci commit luci
+fi
+rm -f /tmp/luci-modulecache/* /tmp/luci-indexcache* 2>/dev/null
+exit 0

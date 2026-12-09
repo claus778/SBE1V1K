@@ -39,11 +39,24 @@ endif
 HOST_BUILD_DIR:=$(KERNEL_BUILD_DIR)/linux-$(LINUX_VERSION)
 PKG_HASH:=$(LINUX_KERNEL_HASH)
 LINUX_DIR := $(HOST_BUILD_DIR)
-FILES_DIR := 
-PATCH_DIR := ./patches$(if $(wildcard ./patches-$(LINUX_VERSION)),-$(LINUX_VERSION))
+ifeq ($(CONFIG_TARGET_ipq95xx),y)
+  PKG_PATCH_DIR := $(TOPDIR)/target/linux/feeds/ipq95xx
+  FILES_DIR := $(PKG_PATCH_DIR)/files-$(KERNEL_PATCHVER)
+  PATCH_DIR := $(PKG_PATCH_DIR)/patches-$(KERNEL_PATCHVER)
+else
+  FILES_DIR :=
+  PATCH_DIR := ./patches$(if $(wildcard ./patches-$(LINUX_VERSION)),-$(LINUX_VERSION))
+endif
 
 include $(INCLUDE_DIR)/toolchain-build.mk
 include $(INCLUDE_DIR)/kernel-defaults.mk
+
+ifeq ($(CONFIG_TARGET_ipq95xx),y)
+  GENERIC_BACKPORT_DIR :=
+  GENERIC_PATCH_DIR :=
+  GENERIC_HACK_DIR :=
+  GENERIC_FILES_DIR :=
+endif
 
 ifeq ($(strip $(BOARD)),uml)
   LINUX_KARCH:=$(subst x86_64,x86,$(subst i386,x86,$(ARCH)))

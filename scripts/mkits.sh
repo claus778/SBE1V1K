@@ -45,9 +45,13 @@ FDTNUM=1
 ROOTFSNUM=1
 INITRDNUM=1
 HASH=sha1
+CONFIG_ID="1";
+COMPRESS="none";
+CONFIG="config${REFERENCE_CHAR}1"
 LOADABLES=
 DTOVERLAY=
 DTADDR=
+COMPATIBLE_PROP=""
 
 while getopts ":A:a:c:C:D:d:e:f:i:k:l:n:o:O:v:r:s:H:" OPTION
 do
@@ -57,7 +61,7 @@ do
 		c ) CONFIG=$OPTARG;;
 		C ) COMPRESS=$OPTARG;;
 		D ) DEVICE=$OPTARG;;
-		d ) DTB=$OPTARG;;
+		d ) DTB="$DTB $OPTARG";;
 		e ) ENTRY_ADDR=$OPTARG;;
 		f ) COMPATIBLE=$OPTARG;;
 		i ) INITRD=$OPTARG;;
@@ -74,6 +78,17 @@ do
 		usage;;
 	esac
 done
+
+# Check if valid compression type is passed
+case "${COMPRESS}" in
+    none|gzip|bzip2|lzma|lzo|lz4)
+        ;; 
+    *)
+        echo "Error: Invalid compression type '${COMPRESS}'" >&2
+        echo "Valid types: none, gzip, bzip2, lzma, lzo, lz4" >&2
+        exit 1
+        ;;
+esac
 
 # Make sure user entered all required parameters
 if [ -z "${ARCH}" ] || [ -z "${COMPRESS}" ] || [ -z "${LOAD_ADDR}" ] || \
@@ -92,27 +107,6 @@ fi
 	DTADDR="$FDTADDR"
 }
 
-# Conditionally create fdt information
-if [ -n "${DTB}" ]; then
-	FDT_NODE="
-		fdt${REFERENCE_CHAR}$FDTNUM {
-			description = \"${ARCH_UPPER} OpenWrt ${DEVICE} device tree blob\";
-			${COMPATIBLE_PROP}
-			data = /incbin/(\"${DTB}\");
-			type = \"flat_dt\";
-			${DTADDR:+load = <${DTADDR}>;}
-			arch = \"${ARCH}\";
-			compression = \"none\";
-			hash${REFERENCE_CHAR}1 {
-				algo = \"crc32\";
-			};
-			hash${REFERENCE_CHAR}2 {
-				algo = \"${HASH}\";
-			};
-		};
-"
-	FDT_PROP="fdt = \"fdt${REFERENCE_CHAR}$FDTNUM\";"
-fi
 
 if [ -n "${INITRD}" ]; then
 	INITRD_NODE="
@@ -192,6 +186,80 @@ OVCONFIGS=""
 	"
 done
 
+GEN_CONF_FUNC_USED=0
+Generate_Config() {
+	GEN_CONF_FUNC_USED=1
+
+	# The default configuration points at "${CONFIG}" (-c, e.g. conf@1 for
+	# the 1.x-verified shape), so a single-DTB FIT must name the config
+	# node identically or u-boot resolves default to a nonexistent node.
+	# Multi-DTB keeps the legacy per-DTB naming (unchanged behavior).
+	CONFIG_NODE="config${REFERENCE_CHAR}${CONFIG_ID}"
+	[ "$multiDTB" -gt 1 ] || CONFIG_NODE="${CONFIG}"
+
+	CONFIG_CONCATENATED_OUTPUT="$CONFIG_CONCATENATED_OUTPUT
+		${CONFIG_NODE} {
+			description = \"OpenWrt\";
+			kernel = \"kernel${REFERENCE_CHAR}1\";
+			${FDT_PROP}
+			${LOADABLES:+loadables = ${LOADABLES};}
+			${COMPATIBLE_PROP}
+			${INITRD_PROP}
+		};
+"
+}
+
+# Conditionally create fdt information
+if [ -n "${DTB}" ]; then
+	set -- $DTB
+	multiDTB=$#
+	counter=1
+	
+	for dtb in $DTB
+	do
+		if [ ! -f "$dtb" ]; then
+			echo "Warning: DTB file not found: $dtb" >&2
+			counter=$((counter + 1))
+			continue
+		fi
+		
+		if [ "$multiDTB" -gt 1 ]; then
+			CONFIG_ID=$(basename "${dtb%%.gz}" .dtb | sed -e 's/^\([^-]*-\)\{1\}//g')
+			[ -z "$CONFIG_ID" ] && CONFIG_ID="$counter"
+		else
+			CONFIG_ID=1
+		fi
+		
+		# Initialize with default value
+		COMPRESSION_DATA_FIELD="compression = \"none\";"
+		
+		if [ "${COMPRESS}" != "none" ] && [ -n "${DTADDR}" ]; then
+			COMPRESSION_DATA_FIELD="compression = \"${COMPRESS}\";
+			load = <${DTADDR}>;"
+		fi
+		
+		FDT_NODE="$FDT_NODE
+		fdt${REFERENCE_CHAR}$CONFIG_ID {
+			description = \"${ARCH_UPPER} OpenWrt ${DEVICE} device tree blob\";
+			data = /incbin/(\"${dtb}\");
+			type = \"flat_dt\";
+			${DTADDR:+load = <${DTADDR}>;}
+			arch = \"${ARCH}\";
+			$COMPRESSION_DATA_FIELD
+			hash${REFERENCE_CHAR}1 {
+				algo = \"crc32\";
+			};
+			hash${REFERENCE_CHAR}2 {
+				algo = \"${HASH}\";
+			};
+		};
+"
+		FDT_PROP="fdt = \"fdt${REFERENCE_CHAR}$CONFIG_ID\";"
+		Generate_Config
+		counter=$((counter + 1))
+	done
+fi
+
 # Create a default, fully populated DTS file
 DATA="/dts-v1/;
 
@@ -224,6 +292,12 @@ ${ROOTFS_NODE}
 
 	configurations {
 		default = \"${CONFIG}\";
+"
+
+if [ $GEN_CONF_FUNC_USED -eq 1 ]; then
+	CONFIG_DATA=$CONFIG_CONCATENATED_OUTPUT
+else
+	CONFIG_DATA="
 		${CONFIG} {
 			description = \"OpenWrt ${DEVICE}\";
 			kernel = \"kernel${REFERENCE_CHAR}1\";
@@ -232,9 +306,17 @@ ${ROOTFS_NODE}
 			${COMPATIBLE_PROP}
 			${INITRD_PROP}
 		};
+"
+fi
+
+DATA="$DATA
+$CONFIG_DATA"
+
+DATA="$DATA
 		${OVCONFIGS}
 	};
 };"
+
 
 # Write .its file to disk
 echo "$DATA" > "${OUTPUT}"
