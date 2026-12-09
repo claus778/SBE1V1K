@@ -16,13 +16,15 @@ for feed in packages luci routing telephony; do
 	[ -d "feeds/$feed/.git" ] || NEED_CLONE=1
 done
 
+# Reset local tracked changes in git-backed feeds so feed updates and stacked
+# sbe-patches always apply cleanly from a known state.
+for feed in packages luci routing telephony; do
+	if [ -d "feeds/$feed/.git" ]; then
+		git -C "feeds/$feed" checkout -q -- . || true
+	fi
+done
+
 if [ "$FORCE_UPDATE" = 1 ] || [ "$NEED_CLONE" = 1 ]; then
-	# Ensure previously applied sbe-patches don't block git pull during feeds update
-	for feed in packages luci routing telephony; do
-		if [ -d "feeds/$feed/.git" ]; then
-			git -C "feeds/$feed" checkout -q -- . || true
-		fi
-	done
 	./scripts/feeds update -a
 fi
 
@@ -32,15 +34,8 @@ for feed in packages luci; do
 	[ -d "$d" ] && [ -d "$pdir" ] || continue
 	for p in "$pdir"/*.patch; do
 		[ -f "$p" ] || continue
-		if patch -d "$d" -p1 -R --dry-run -s < "$p" >/dev/null 2>&1; then
-			echo "feeds: $feed already has $(basename "$p")"
-		elif patch -d "$d" -p1 --dry-run -s < "$p" >/dev/null 2>&1; then
-			patch -d "$d" -p1 -s --no-backup-if-mismatch < "$p"
-			echo "feeds: $feed <- $(basename "$p")"
-		else
-			echo "feeds: ERROR $(basename "$p") failed to apply to $feed" >&2
-			exit 1
-		fi
+		patch -d "$d" -p1 -s --no-backup-if-mismatch < "$p"
+		echo "feeds: $feed <- $(basename "$p")"
 	done
 done
 
