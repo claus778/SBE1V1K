@@ -4,6 +4,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# Ensure previously applied sbe-patches don't block git pull during feeds update
+for feed in packages luci routing telephony; do
+	if [ -d "feeds/$feed/.git" ]; then
+		git -C "feeds/$feed" checkout -q -- . || true
+	fi
+done
+
 ./scripts/feeds update -a
 
 for feed in packages luci; do
