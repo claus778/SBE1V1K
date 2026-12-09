@@ -6,6 +6,10 @@
 START=98
 
 start() {
+	if [ -x /etc/init.d/sbe-sysctrl ] && [ "$(uci -q get sbe_sysctrl.cpufreq.enabled)" != "0" ]; then
+		logger -t sbe-cpufreq "yielded to sbe-sysctrl"
+		return 0
+	fi
 	local p g
 	for p in /sys/devices/system/cpu/cpufreq/policy*; do
 		[ -w "$p/scaling_governor" ] && echo ondemand > "$p/scaling_governor"

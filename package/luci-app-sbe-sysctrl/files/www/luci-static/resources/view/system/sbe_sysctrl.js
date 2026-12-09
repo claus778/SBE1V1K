@@ -13,10 +13,10 @@ var callSysctrlStatus = rpc.declare({
 
 var GOV_LABELS = {
 	performance:  'performance（性能优先，锁定最高频）',
-	ondemand:     'ondemand（按需动态调频，推荐平衡）',
+	schedutil:    'schedutil（调度器动态调频，推荐平衡）',
+	ondemand:     'ondemand（按需动态调频，OEM 方案）',
 	conservative: 'conservative（保守渐进调频）',
 	powersave:    'powersave（节能模式，锁定最低频）',
-	schedutil:    'schedutil（调度器动态调频）',
 	userspace:    'userspace（用户空间手动）'
 };
 
@@ -99,11 +99,11 @@ return view.extend({
 		o = sCpu.option(form.ListValue, 'governor', '调频策略 (Governor)');
 		var govs = (Array.isArray(cpu.available_governors) && cpu.available_governors.length)
 			? cpu.available_governors
-			: [ 'performance', 'ondemand', 'conservative', 'powersave' ];
+			: [ 'schedutil', 'ondemand', 'performance', 'conservative', 'powersave' ];
 		govs.forEach(function(g) {
 			o.value(g, GOV_LABELS[g] || g);
 		});
-		o.default = 'performance';
+		o.default = 'schedutil';
 		o.depends('enabled', '1');
 
 		var freqs = (Array.isArray(cpu.available_frequencies) && cpu.available_frequencies.length)

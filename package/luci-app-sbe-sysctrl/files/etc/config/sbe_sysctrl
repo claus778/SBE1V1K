@@ -1,6 +1,6 @@
 config cpufreq 'cpufreq'
 	option enabled '1'
-	option governor 'performance'
+	option governor 'schedutil'
 	option minfreq ''
 	option maxfreq ''
 	option up_threshold '50'

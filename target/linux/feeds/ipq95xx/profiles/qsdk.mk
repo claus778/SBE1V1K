@@ -3,16 +3,16 @@ include $(TOPDIR)/target/linux/feeds/profiles/qsdk.mk
 define Profile/SBE1V1K
 	NAME:=Askey SBE1V1K / RTQ7300T (Slim NSS + Wi-Fi 7)
 	PACKAGES:= \
-		luci openssl-util zram-swap \
+		luci openssl-util \
 		wififw_mount_script rproc-fw-mount kmod-bootconfig \
 		ethtool ip-full ip-bridge conntrack nftables \
 		kmod-nft-netdev kmod-nft-offload \
 		kmod-nf-nathelper-extra kmod-nf-nathelper \
-		kmod-gre6 464xlat 6rd map ds-lite iperf3 \
+		kmod-gre6 iperf3 \
 		-dnsmasq dnsmasq-full luci-app-firewall luci-app-package-manager \
 		luci-proto-ipv6 luci-proto-ppp \
 		kmod-ath12k wpad-mesh-openssl hostapd-utils wpa-cli wifi-scripts \
-		$(NSS_COMMON) $(NSS_PPE) $(NSS_USERSPACE_OSS) \
+		$(NSS_COMMON) $(NSS_PPE) -kmod-qca-nss-ppe-mirror-test $(NSS_USERSPACE_OSS) \
 		$(SWITCH_SSDK_NOHNAT_PKGS) $(QCA_PHY_PKGS) \
 		$(QCA_ECM_STANDARD) kmod-qca-nss-flowmgr kmod-qca-nss-sfe \
 		$(NSS_PLUGINS) $(ATH_CLIENT) $(EMESH_SP) \
