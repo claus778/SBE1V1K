@@ -517,7 +517,7 @@ $(eval $(call shexport,mac80211_config))
 ifeq ($(CONFIG_TARGET_sdx85),y)
   SPATCH?=0
 else
-  SPATCH?=1
+  SPATCH?=$(if $(shell command -v spatch 2>/dev/null),1,0)
 endif
 
 define Build/Prepare
@@ -670,7 +670,7 @@ endif
 endef
 
 $(eval EXT_KERNEL_DIR:=$(CONFIG_EXTERNAL_KERNEL_TREE))
-IS_EXT_KERNEL_TREE_GIT:=$(shell cd $(EXT_KERNEL_DIR) && git rev-parse --is-inside-work-tree)
+IS_EXT_KERNEL_TREE_GIT:=$(if $(call qstrip,$(EXT_KERNEL_DIR)),$(shell cd $(call qstrip,$(EXT_KERNEL_DIR)) && git rev-parse --is-inside-work-tree 2>/dev/null))
 
 ifeq ($(IS_EXT_KERNEL_TREE_GIT), true)
   $(eval _LINUX_SRC:=$(CONFIG_EXTERNAL_KERNEL_TREE))
