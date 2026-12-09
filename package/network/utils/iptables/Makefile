@@ -568,6 +568,11 @@ define Package/libxtables/config
 		This enable connlabel support in iptables.
 endef
 
+define Package/iptables-mod-skipaccel
+  $(call Package/iptables/Module, +kmod-ipt-skipaccel)
+  TITLE:=skipaccel extension
+endef
+
 TARGET_CPPFLAGS := \
 	-I$(PKG_BUILD_DIR)/include \
 	-I$(LINUX_DIR)/user_headers/include \
@@ -761,4 +766,5 @@ $(eval $(call BuildPackage,ip6tables-nft))
 $(eval $(call BuildPackage,ip6tables-zz-legacy))
 $(eval $(call BuildPlugin,ip6tables-extra,$(IPT_IPV6_EXTRA-m)))
 $(eval $(call BuildPlugin,ip6tables-mod-nat,$(IPT_NAT6-m)))
+$(eval $(call BuildPlugin,iptables-mod-skipaccel,$(IPT_SKIPACCEL-m)))
 

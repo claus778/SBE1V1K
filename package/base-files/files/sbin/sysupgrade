@@ -33,6 +33,7 @@ export VERBOSE=1
 export SAVE_CONFIG=1
 export IGNORE_MINOR_COMPAT=0
 export FORCE=0
+export ALIVE=0
 export CONFFILES=/tmp/sysupgrade.conffiles
 
 # parse options
@@ -47,6 +48,7 @@ while [ -n "$1" ]; do
 		-p) SAVE_PARTITIONS=0;;
 		-k) SAVE_INSTALLED_PKGS=1;;
 		-u) SKIP_UNCHANGED=1;;
+		-a|--alive) export ALIVE=1;;
 		-b|--create-backup) CONF_BACKUP="$2" NEED_IMAGE=1; shift;;
 		-r|--restore-backup) CONF_RESTORE="$2" NEED_IMAGE=1; shift;;
 		-l|--list-backup) CONF_BACKUP_LIST=1;;
@@ -65,6 +67,9 @@ while [ -n "$1" ]; do
 	shift;
 done
 
+export ARGV="$*"
+export ARGC="$#"
+
 print_help() {
 	cat <<EOF
 Usage: $0 [<upgrade-option>...] <image file or URL>
@@ -77,6 +82,7 @@ upgrade-option:
 	-o           attempt to preserve all changed files in /, except those
 	             from packages but including changed confs.
 	-u           skip from backup files that are equal to those in /rom
+	-a           alive upgrade valid only when trymode is enabled
 	-n           do not save configuration over reflash
 	-p           do not attempt to restore the partition table after flash.
 	-k           include in backup a list of current installed packages at
@@ -339,6 +345,8 @@ if [ -n "$CONF_RESTORE" ]; then
 	exit $?
 fi
 
+echo $ALIVE > /tmp/.alive_upgrade
+
 type platform_check_image >/dev/null 2>/dev/null || {
 	echo "Firmware upgrade is not implemented for this platform." >&2
 	exit 1
@@ -404,23 +412,27 @@ if [ $TEST -eq 1 ]; then
 	exit 0
 fi
 
-install_bin /sbin/upgraded
-v "Commencing upgrade. Closing all shell sessions."
-
-if [ -n "$FAILSAFE" ]; then
-	printf '%s\x00%s\x00%s' "$RAM_ROOT" "$IMAGE" "$COMMAND" >/tmp/sysupgrade
-	lock -u /tmp/.failsafe
+if [ $ALIVE -eq 1 ]; then
+	do_upgrade
 else
-	json_init
-	json_add_string prefix "$RAM_ROOT"
-	json_add_string path "$IMAGE"
-	[ $FORCE -eq 1 ] && json_add_boolean force 1
-	[ $SAVE_CONFIG -eq 1 ] && json_add_string backup "$CONF_TAR"
-	json_add_string command "$COMMAND"
-	json_add_object options
-	json_add_int save_partitions "$SAVE_PARTITIONS"
-	[ $USE_CURR_PART -eq 1 ] && json_add_boolean use_curr_part 1
-	json_close_object
+	install_bin /sbin/upgraded
+	v "Commencing upgrade. Closing all shell sessions."
 
-	ubus call system sysupgrade "$(json_dump)"
+	if [ -n "$FAILSAFE" ]; then
+		printf '%s\x00%s\x00%s' "$RAM_ROOT" "$IMAGE" "$COMMAND" >/tmp/sysupgrade
+		lock -u /tmp/.failsafe
+	else
+		json_init
+		json_add_string prefix "$RAM_ROOT"
+		json_add_string path "$IMAGE"
+		[ $FORCE -eq 1 ] && json_add_boolean force 1
+		[ $SAVE_CONFIG -eq 1 ] && json_add_string backup "$CONF_TAR"
+		json_add_string command "$COMMAND"
+		json_add_object options
+		json_add_int save_partitions "$SAVE_PARTITIONS"
+		[ $USE_CURR_PART -eq 1 ] && json_add_boolean use_curr_part 1
+		json_close_object
+
+		ubus call system sysupgrade "$(json_dump)"
+	fi
 fi

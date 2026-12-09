@@ -54,7 +54,14 @@ $(eval $(call KernelPackage,nf-conncount))
 define KernelPackage/nf-ipt
   SUBMENU:=$(NF_MENU)
   TITLE:=Iptables core
-  KCONFIG:=$(KCONFIG_NF_IPT)
+  KCONFIG:= \
+	CONFIG_NETFILTER=y \
+	CONFIG_NETFILTER_ADVANCED=y \
+	CONFIG_NF_CONNTRACK_ZONES=y \
+	CONFIG_NF_CONNTRACK_MARK=y \
+	CONFIG_NETFILTER_NETLINK_GLUE_CT=y \
+	CONFIG_NF_CT_NETLINK_HELPER=y \
+	$(KCONFIG_NF_IPT)
   FILES:=$(foreach mod,$(NF_IPT-m),$(LINUX_DIR)/net/$(mod).ko)
   AUTOLOAD:=$(call AutoProbe,$(notdir $(NF_IPT-m)))
 endef
@@ -109,6 +116,7 @@ define KernelPackage/nf-conntrack
         CONFIG_NF_CONNTRACK_ZONES=y \
 	$(KCONFIG_NF_CONNTRACK)
   FILES:=$(foreach mod,$(NF_CONNTRACK-m),$(LINUX_DIR)/net/$(mod).ko)
+  DEPENDS:=+PACKAGE_kmod-pptp:kmod-pptp +PACKAGE_kmod-ipt-sctp:kmod-lib-crc32c
   AUTOLOAD:=$(call AutoProbe,$(notdir $(NF_CONNTRACK-m)))
 endef
 
@@ -327,6 +335,7 @@ $(eval $(call KernelPackage,ipt-offload))
 
 define KernelPackage/ipt-ipopt
   TITLE:=Modules for matching/changing IP packet options
+  DEPENDS:=+kmod-nf-conntrack
   KCONFIG:=$(KCONFIG_IPT_IPOPT)
   FILES:=$(foreach mod,$(IPT_IPOPT-m),$(LINUX_DIR)/net/$(mod).ko)
   AUTOLOAD:=$(call AutoProbe,$(notdir $(IPT_IPOPT-m)))
@@ -774,6 +783,21 @@ endef
 
 $(eval $(call KernelPackage,ipt-checksum))
 
+define KernelPackage/ipt-sctp
+  TITLE:=Module for sctp protocol netfilter
+  KCONFIG:=CONFIG_NETFILTER_XT_MATCH_SCTP \
+	   CONFIG_NF_CT_PROTO_SCTP=y
+  FILES:= $(LINUX_DIR)/net/netfilter/xt_sctp.ko
+  AUTOLOAD:=$(call AutoLoad,50,xt_sctp)
+  $(call AddDepends/ipt)
+endef
+
+define KernelPackage/ipt-sctp/description
+  Kernel modules for sctp iptables rules
+endef
+
+$(eval $(call KernelPackage,ipt-sctp))
+
 
 define KernelPackage/ipt-iprange
   TITLE:=Module for matching ip ranges
@@ -1130,6 +1154,20 @@ define KernelPackage/ipt-rpfilter/description
 endef
 
 $(eval $(call KernelPackage,ipt-rpfilter))
+
+define KernelPackage/ipt-skipaccel
+  TITLE:=skipaccel support
+  KCONFIG:= CONFIG_NETFILTER_XT_TARGET_SKIPACCEL
+  FILES:= $(LINUX_DIR)/net/netfilter/xt_skipaccel.ko
+  AUTOLOAD:= $(call AutoLoad,50,xt_skipaccel)
+  $(call AddDepends/ipt)
+endef
+
+define KernelPackage/ipt-skipaccel/description
+  Kernel modules for marking packet for acceleration skip
+endef
+
+$(eval $(call KernelPackage,ipt-skipaccel))
 
 
 define KernelPackage/nft-core
