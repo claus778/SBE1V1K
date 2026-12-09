@@ -11,7 +11,8 @@ JOBS=$(nproc)
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-j) JOBS="$2"; shift 2 ;;
-		*) echo "Usage: $0 [-j N]" >&2; exit 2 ;;
+		-j*) JOBS="${1#-j}"; shift ;;
+		*) echo "Usage: $0 [-j N | -jN]" >&2; exit 2 ;;
 	esac
 done
 
