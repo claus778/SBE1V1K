@@ -1,0 +1,791 @@
+From: SBE1V1K-OpenWrt
+Subject: iwinfo: fix multi-radio and MLO frequency, HT mode, and TX power reporting
+
+On single-wiphy multi-radio Wi-Fi 7 (QSDK ath12k MLO / QCN9224) devices:
+1. nl80211 puts WIPHY_FREQ, CENTER_FREQ1/2, CHANNEL_WIDTH, and TX_POWER_LEVEL
+   inside NL80211_ATTR_MLO_LINKS instead of top-level attributes. Parse
+   NL80211_ATTR_MLO_LINKS for all of these so frequency/channel/htmode/txpower
+   are read accurately from the kernel.
+2. In the hostapd.conf fallback, determine 6 GHz from op_class (131..137) or
+   UCI band instead of ieee80211ax=1, which misreported 5 GHz Wi-Fi 6/7
+   channels (e.g. ch 36) as 6 GHz (6.130 GHz). Also accept 6 GHz channel 233.
+3. Make nl80211_phy2ifname() honor UCI 'option radio' via VIF_RADIO_MASK so
+   radio0_band1/2 do not resolve to radio0_band0's 2.4 GHz interface.
+4. Use NL80211_ATTR_SPLIT_WIPHY_DUMP in nl80211_get_txpwrlist(), match by
+   frequency in MHz (avoiding 2.4 GHz / 6 GHz channel number collisions),
+   and fail cleanly when no TX power is available instead of emitting -1/0 dBm.
+5. Filter nl80211_get_freqlist() per radio using NL80211_ATTR_WIPHY_RADIOS
+   (with UCI band fallback) so each radio only exposes its own channels.
+
+---
+--- a/iwinfo_nl80211.c
++++ b/iwinfo_nl80211.c
+@@ -42,6 +42,13 @@
+ 	int radio_idx;
+ };
+ 
++struct nl80211_freq_range {
++	uint32_t start_mhz;
++	uint32_t end_mhz;
++};
++
++#define NL80211_MAX_RADIO_RANGES 16
++
+ static void nl80211_close(void)
+ {
+ 	if (nls)
+@@ -443,6 +450,47 @@
+ 	return !lstat(buffer, &st);
+ }
+ 
++static void nl80211_uci_radio_info(const char *name, int *radio_idx, uint8_t *band)
++{
++	struct uci_section *s;
++	const char *opt;
++
++	if (radio_idx)
++		*radio_idx = -1;
++	if (band)
++		*band = 0;
++
++	if (!name || nl80211_is_ifname(name))
++		return;
++
++	s = iwinfo_uci_get_radio(name, "mac80211");
++	if (!s)
++		goto out;
++
++	if (radio_idx) {
++		opt = uci_lookup_option_string(uci_ctx, s, "radio");
++		if (opt && *opt)
++			*radio_idx = atoi(opt);
++	}
++
++	if (band) {
++		opt = uci_lookup_option_string(uci_ctx, s, "band");
++		if (opt) {
++			if (!strcmp(opt, "2g"))
++				*band = IWINFO_BAND_24;
++			else if (!strncmp(opt, "5g", 2))
++				*band = IWINFO_BAND_5;
++			else if (!strcmp(opt, "60g"))
++				*band = IWINFO_BAND_60;
++			else if (!strncmp(opt, "6g", 2))
++				*band = IWINFO_BAND_6;
++		}
++	}
++
++out:
++	iwinfo_uci_free();
++}
++
+ static struct nl80211_msg_conveyor * nl80211_msg(const char *ifname,
+                                                  int cmd, int flags)
+ {
+@@ -712,7 +760,7 @@
+  * Copyright 2017 Intel Deutschland GmbH
+  * Copyright (C) 2018-2022 Intel Corporation
+  */
+-static int nl80211_channel2freq(int channel, const char *band, bool ax)
++static int nl80211_channel2freq(int channel, const char *band, bool is_6ghz)
+ {
+ 	if (channel < 1)
+ 		return 0;
+@@ -729,11 +777,11 @@
+ 		if (channel < 7)
+ 			return 56160 + 2160 * channel;
+ 	}
+-	else if (ax)
++	else if (is_6ghz)
+ 	{
+ 		if (channel == 2)
+ 			return 5935;
+-		if (channel < 233)
++		if (channel <= 233)
+ 			return (channel * 5) + 5950;
+ 	}
+ 	else
+@@ -810,9 +858,21 @@
+ 	return NULL;
+ }
+ 
++static int nl80211_get_vif_radio_mask_cb(struct nl_msg *msg, void *arg)
++{
++	uint32_t *mask = arg;
++	struct nlattr **tb = nl80211_parse(msg);
++
++	if (tb[NL80211_ATTR_VIF_RADIO_MASK])
++		*mask = nla_get_u32(tb[NL80211_ATTR_VIF_RADIO_MASK]);
++
++	return NL_SKIP;
++}
++
+ static char * nl80211_phy2ifname(const char *ifname)
+ {
+-	int ifidx = -1, cifidx, lmode = 1, clmode, phyidx;
++	int ifidx = -1, cifidx, lmode = 1, clmode, phyidx, target_radio = -1;
++	int exact_match = 0;
+ 	char buffer[512];
+ 	static char nif[IFNAMSIZ] = { 0 };
+ 	DIR *d;
+@@ -823,8 +883,11 @@
+ 		return NULL;
+ 
+ 	phyidx = nl80211_phy_idx_from_phy(ifname);
+-	if (phyidx < 0)
+-		phyidx = nl80211_phy_idx_from_uci(ifname);;
++	if (phyidx < 0) {
++		phyidx = nl80211_phy_idx_from_uci(ifname);
++		if (phyidx >= 0)
++			nl80211_uci_radio_info(ifname, &target_radio, NULL);
++	}
+ 	if (phyidx < 0)
+ 		return NULL;
+ 
+@@ -834,11 +897,24 @@
+ 	{
+ 		while ((e = readdir(d)) != NULL)
+ 		{
++			int is_exact = 0;
++
+ 			snprintf(buffer, sizeof(buffer),
+ 			         "/sys/class/net/%s/phy80211/index", e->d_name);
+ 			if (nl80211_readint(buffer) != phyidx)
+ 				continue;
+ 
++			if (target_radio >= 0 && target_radio < 32) {
++				uint32_t rmask = 0;
++				uint32_t bit = (1U << target_radio);
++
++				nl80211_request(e->d_name, NL80211_CMD_GET_INTERFACE, 0,
++				                nl80211_get_vif_radio_mask_cb, &rmask);
++				if (rmask && !(rmask & bit))
++					continue;
++				is_exact = (rmask == bit);
++			}
++
+ 			snprintf(buffer, sizeof(buffer),
+ 			         "/sys/class/net/%s/ifindex", e->d_name);
+ 			cifidx = nl80211_readint(buffer);
+@@ -850,11 +926,15 @@
+ 			         "/sys/class/net/%s/link_mode", e->d_name);
+ 			clmode = nl80211_readint(buffer);
+ 
+-			/* prefer non-supplicant-based devices */
+-			if ((ifidx < 0) || (cifidx < ifidx) || ((lmode == 1) && (clmode != 1)))
++			/* prefer exact radio match, then non-supplicant-based devices */
++			if ((ifidx < 0) ||
++			    (is_exact && !exact_match) ||
++			    ((is_exact == exact_match) &&
++			     ((cifidx < ifidx) || ((lmode == 1) && (clmode != 1)))))
+ 			{
+ 				ifidx = cifidx;
+ 				lmode = clmode;
++				exact_match = is_exact;
+ 				strncpy(nif, e->d_name, sizeof(nif) - 1);
+ 			}
+ 		}
+@@ -1417,35 +1497,86 @@
+ 	return NL_SKIP;
+ }
+ 
++struct nl80211_freq_ctx {
++	int freq;
++	uint8_t pref_band;
++};
++
++static int nl80211_mlo_pick_link(struct nlattr *mlo_links, uint8_t pref_band,
++                                 int req_attr, struct nlattr **out_tb)
++{
++	struct nlattr *link, *best = NULL;
++	struct nlattr *tb[NL80211_ATTR_MAX + 1];
++	int rem;
++
++	nla_for_each_nested(link, mlo_links, rem)
++	{
++		if (nla_parse_nested(tb, NL80211_ATTR_MAX, link, NULL) || !tb[req_attr])
++			continue;
++
++		if (tb[NL80211_ATTR_MLO_LINK_DISABLED])
++			continue;
++
++		if (pref_band && tb[NL80211_ATTR_WIPHY_FREQ])
++		{
++			int mhz = nla_get_u32(tb[NL80211_ATTR_WIPHY_FREQ]);
++			if (nl80211_freq2band(mhz) == pref_band)
++			{
++				best = link;
++				break;
++			}
++		}
++
++		if (!best)
++			best = link;
++	}
++
++	if (!best)
++		return -1;
++
++	return nla_parse_nested(out_tb, NL80211_ATTR_MAX, best, NULL);
++}
++
+ static int nl80211_get_frequency_info_cb(struct nl_msg *msg, void *arg)
+ {
+-	int *freq = arg;
++	struct nl80211_freq_ctx *ctx = arg;
+ 	struct nlattr **tb = nl80211_parse(msg);
++	struct nlattr *link_tb[NL80211_ATTR_MAX + 1];
+ 
+ 	if (tb[NL80211_ATTR_WIPHY_FREQ])
+-		*freq = nla_get_u32(tb[NL80211_ATTR_WIPHY_FREQ]);
++		ctx->freq = nla_get_u32(tb[NL80211_ATTR_WIPHY_FREQ]);
++	else if (tb[NL80211_ATTR_MLO_LINKS] &&
++	         !nl80211_mlo_pick_link(tb[NL80211_ATTR_MLO_LINKS], ctx->pref_band,
++	                                NL80211_ATTR_WIPHY_FREQ, link_tb))
++		ctx->freq = nla_get_u32(link_tb[NL80211_ATTR_WIPHY_FREQ]);
+ 
+ 	return NL_SKIP;
+ }
+ 
+ static int nl80211_get_frequency(const char *ifname, int *buf)
+ {
+-	char *res, channel[4] = { 0 }, hwmode[3] = { 0 }, ax[2] = { 0 };
++	struct nl80211_freq_ctx ctx = { 0 };
++	char *res, channel[4] = { 0 }, hwmode[3] = { 0 }, op_class[8] = { 0 };
++
++	nl80211_uci_radio_info(ifname, NULL, &ctx.pref_band);
+ 
+ 	/* try to find frequency from interface info */
+ 	res = nl80211_phy2ifname(ifname);
+ 	*buf = 0;
+ 
+ 	nl80211_request(res ? res : ifname, NL80211_CMD_GET_INTERFACE, 0,
+-	                nl80211_get_frequency_info_cb, buf);
++	                nl80211_get_frequency_info_cb, &ctx);
++	*buf = ctx.freq;
+ 
+ 	/* failed, try to find frequency from hostapd info */
+ 	if ((*buf == 0) &&
+-	    nl80211_hostapd_query(ifname, "hw_mode", hwmode, sizeof(hwmode),
+-	                                  "channel", channel, sizeof(channel),
+-	                                  "ieee80211ax", ax, sizeof(ax)) >= 2)
+-	{
+-		*buf = nl80211_channel2freq(atoi(channel), hwmode, ax[0] == '1');
++	    nl80211_hostapd_query(res ? res : ifname, "hw_mode", hwmode, sizeof(hwmode),
++	                                              "channel", channel, sizeof(channel),
++	                                              "op_class", op_class, sizeof(op_class)) >= 2)
++	{
++		int oc = atoi(op_class);
++		bool is_6ghz = (oc >= 131 && oc <= 137) || (ctx.pref_band == IWINFO_BAND_6);
++		*buf = nl80211_channel2freq(atoi(channel), hwmode, is_6ghz);
+ 	}
+ 
+ 	/* failed, try to find frequency from scan results */
+@@ -1462,50 +1593,68 @@
+ 
+ static int nl80211_get_center_freq1_cb(struct nl_msg *msg, void *arg)
+ {
+-	int *freq = arg;
++	struct nl80211_freq_ctx *ctx = arg;
+ 	struct nlattr **tb = nl80211_parse(msg);
++	struct nlattr *link_tb[NL80211_ATTR_MAX + 1];
+ 
+ 	if (tb[NL80211_ATTR_CENTER_FREQ1])
+-		*freq = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ1]);
++		ctx->freq = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ1]);
++	else if (tb[NL80211_ATTR_MLO_LINKS] &&
++	         !nl80211_mlo_pick_link(tb[NL80211_ATTR_MLO_LINKS], ctx->pref_band,
++	                                NL80211_ATTR_CENTER_FREQ1, link_tb))
++		ctx->freq = nla_get_u32(link_tb[NL80211_ATTR_CENTER_FREQ1]);
+ 
+ 	return NL_SKIP;
+ }
+ 
+ static int nl80211_get_center_freq1(const char *ifname, int *buf)
+ {
++	struct nl80211_freq_ctx ctx = { 0 };
+ 	char *res;
+ 
++	nl80211_uci_radio_info(ifname, NULL, &ctx.pref_band);
++
+ 	/* try to find frequency from interface info */
+ 	res = nl80211_phy2ifname(ifname);
+ 	*buf = 0;
+ 
+ 	nl80211_request(res ? res : ifname, NL80211_CMD_GET_INTERFACE, 0,
+-	                nl80211_get_center_freq1_cb, buf);
++	                nl80211_get_center_freq1_cb, &ctx);
++	*buf = ctx.freq;
+ 
+ 	return (*buf == 0) ? -1 : 0;
+ }
+ 
+ static int nl80211_get_center_freq2_cb(struct nl_msg *msg, void *arg)
+ {
+-	int *freq = arg;
++	struct nl80211_freq_ctx *ctx = arg;
+ 	struct nlattr **tb = nl80211_parse(msg);
++	struct nlattr *link_tb[NL80211_ATTR_MAX + 1];
+ 
+ 	if (tb[NL80211_ATTR_CENTER_FREQ2])
+-		*freq = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ2]);
++		ctx->freq = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ2]);
++	else if (tb[NL80211_ATTR_MLO_LINKS] &&
++	         !nl80211_mlo_pick_link(tb[NL80211_ATTR_MLO_LINKS], ctx->pref_band,
++	                                NL80211_ATTR_CENTER_FREQ2, link_tb))
++		ctx->freq = nla_get_u32(link_tb[NL80211_ATTR_CENTER_FREQ2]);
+ 
+ 	return NL_SKIP;
+ }
+ 
+ static int nl80211_get_center_freq2(const char *ifname, int *buf)
+ {
++	struct nl80211_freq_ctx ctx = { 0 };
+ 	char *res;
+ 
++	nl80211_uci_radio_info(ifname, NULL, &ctx.pref_band);
++
+ 	/* try to find frequency from interface info */
+ 	res = nl80211_phy2ifname(ifname);
+ 	*buf = 0;
+ 
+ 	nl80211_request(res ? res : ifname, NL80211_CMD_GET_INTERFACE, 0,
+-	                nl80211_get_center_freq2_cb, buf);
++	                nl80211_get_center_freq2_cb, &ctx);
++	*buf = ctx.freq;
+ 
+ 	return (*buf == 0) ? -1 : 0;
+ }
+@@ -1543,18 +1692,25 @@
+ 	return -1;
+ }
+ 
++struct nl80211_txpwr_val {
++	int dbm;
++	int found;
++	uint8_t pref_band;
++};
++
+ static int nl80211_get_txpower_cb(struct nl_msg *msg, void *arg)
+ {
+-	int *buf = arg;
++	struct nl80211_txpwr_val *val = arg;
+ 	struct nlattr **tb = nl80211_parse(msg);
+ 
+ 	if (tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL])
+ 	{
+-		*buf = iwinfo_mbm2dbm(nla_get_u32(tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]));
++		val->dbm = iwinfo_mbm2dbm((int32_t)nla_get_u32(tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]));
++		val->found = 1;
+ 	}
+ 	else if (tb[NL80211_ATTR_MLO_LINKS])
+ 	{
+-		/* MLD interfaces report TX power per link only; use the highest */
++		/* MLD interfaces report TX power per link only; match radio band or use highest */
+ 		struct nlattr *link_tb[NL80211_ATTR_MAX + 1];
+ 		struct nlattr *link;
+ 		int rem, dbm;
+@@ -1565,9 +1721,27 @@
+ 			    !link_tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL])
+ 				continue;
+ 
+-			dbm = iwinfo_mbm2dbm(nla_get_u32(link_tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]));
+-			if (dbm > *buf)
+-				*buf = dbm;
++			if (link_tb[NL80211_ATTR_MLO_LINK_DISABLED])
++				continue;
++
++			dbm = iwinfo_mbm2dbm((int32_t)nla_get_u32(link_tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]));
++
++			if (val->pref_band && link_tb[NL80211_ATTR_WIPHY_FREQ])
++			{
++				int mhz = nla_get_u32(link_tb[NL80211_ATTR_WIPHY_FREQ]);
++				if (nl80211_freq2band(mhz) == val->pref_band)
++				{
++					val->dbm = dbm;
++					val->found = 1;
++					break;
++				}
++			}
++
++			if (!val->found || dbm > val->dbm)
++			{
++				val->dbm = dbm;
++				val->found = 1;
++			}
+ 		}
+ 	}
+ 
+@@ -1576,15 +1750,22 @@
+ 
+ static int nl80211_get_txpower(const char *ifname, int *buf)
+ {
++	struct nl80211_txpwr_val val = { 0 };
+ 	char *res;
+ 
++	nl80211_uci_radio_info(ifname, NULL, &val.pref_band);
++
+ 	res = nl80211_phy2ifname(ifname);
+ 	*buf = 0;
+ 
+ 	if (nl80211_request(res ? res : ifname, NL80211_CMD_GET_INTERFACE, 0,
+-	                    nl80211_get_txpower_cb, buf))
++	                    nl80211_get_txpower_cb, &val))
++		return -1;
++
++	if (!val.found)
+ 		return -1;
+ 
++	*buf = val.dbm;
+ 	return 0;
+ }
+ 
+@@ -2471,10 +2652,17 @@
+ 	return -1;
+ }
+ 
++struct nl80211_txpwr_ctx {
++	int freq_cur;
++	uint8_t band_cur;
++	int dbm_max;
++	int dbm_band_max;
++};
++
+ static int nl80211_get_txpwrlist_cb(struct nl_msg *msg, void *arg)
+ {
+-	int *dbm_max = arg;
+-	int ch_cur, ch_cmp, bands_remain, freqs_remain;
++	struct nl80211_txpwr_ctx *ctx = arg;
++	int bands_remain, freqs_remain;
+ 
+ 	struct nlattr **attr = nl80211_parse(msg);
+ 	struct nlattr *bands[NL80211_BAND_ATTR_MAX + 1];
+@@ -2490,29 +2678,40 @@
+ 		[NL80211_FREQUENCY_ATTR_MAX_TX_POWER] = { .type = NLA_U32  },
+ 	};
+ 
+-	ch_cur = *dbm_max; /* value int* is initialized with channel by caller */
+-	*dbm_max = -1;
++	if (!attr[NL80211_ATTR_WIPHY_BANDS])
++		return NL_SKIP;
+ 
+ 	nla_for_each_nested(band, attr[NL80211_ATTR_WIPHY_BANDS], bands_remain)
+ 	{
+ 		nla_parse(bands, NL80211_BAND_ATTR_MAX, nla_data(band),
+ 		          nla_len(band), NULL);
+ 
++		if (!bands[NL80211_BAND_ATTR_FREQS])
++			continue;
++
+ 		nla_for_each_nested(freq, bands[NL80211_BAND_ATTR_FREQS], freqs_remain)
+ 		{
++			int mhz, dbm;
++
+ 			nla_parse(freqs, NL80211_FREQUENCY_ATTR_MAX,
+ 			          nla_data(freq), nla_len(freq), freq_policy);
+ 
+-			ch_cmp = nl80211_freq2channel(nla_get_u32(
+-				freqs[NL80211_FREQUENCY_ATTR_FREQ]));
++			if (!freqs[NL80211_FREQUENCY_ATTR_FREQ] ||
++			    freqs[NL80211_FREQUENCY_ATTR_DISABLED] ||
++			    !freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER])
++				continue;
+ 
+-			if ((!ch_cur || (ch_cmp == ch_cur)) &&
+-			    freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER])
+-			{
+-				*dbm_max = (int)(0.01 * nla_get_u32(
+-					freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER]));
++			mhz = nla_get_u32(freqs[NL80211_FREQUENCY_ATTR_FREQ]);
++			dbm = iwinfo_mbm2dbm((int32_t)nla_get_u32(
++				freqs[NL80211_FREQUENCY_ATTR_MAX_TX_POWER]));
+ 
+-				break;
++			if (ctx->freq_cur > 0 && mhz == ctx->freq_cur)
++				ctx->dbm_max = dbm;
++
++			if (!ctx->band_cur || nl80211_freq2band(mhz) == ctx->band_cur)
++			{
++				if (dbm > ctx->dbm_band_max)
++					ctx->dbm_band_max = dbm;
+ 			}
+ 		}
+ 	}
+@@ -2522,41 +2721,46 @@
+ 
+ static int nl80211_get_txpwrlist(const char *ifname, char *buf, int *len)
+ {
+-	int err, ch_cur;
+-	int dbm_max = -1, dbm_cur, dbm_cnt;
++	struct nl80211_msg_conveyor *cv;
++	struct nl80211_txpwr_ctx ctx = { .dbm_max = -1, .dbm_band_max = -1 };
++	uint32_t features = nl80211_get_protocol_features(ifname);
++	int flags, dbm_max, dbm_cur, dbm_cnt;
+ 	struct iwinfo_txpwrlist_entry entry;
+ 
+-	if (nl80211_get_channel(ifname, &ch_cur))
+-		ch_cur = 0;
++	nl80211_uci_radio_info(ifname, NULL, &ctx.band_cur);
++	if (nl80211_get_frequency(ifname, &ctx.freq_cur))
++		ctx.freq_cur = 0;
+ 
+-	/* initialize the value pointer with channel for callback */
+-	dbm_max = ch_cur;
+-
+-	err = nl80211_request(ifname, NL80211_CMD_GET_WIPHY, 0,
+-	                      nl80211_get_txpwrlist_cb, &dbm_max);
++	flags = features & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP ? NLM_F_DUMP : 0;
++	cv = nl80211_msg(ifname, NL80211_CMD_GET_WIPHY, flags);
++	if (!cv)
++		goto out;
+ 
+-	if (!err)
+-	{
+-		for (dbm_cur = 0, dbm_cnt = 0;
+-		     dbm_cur < dbm_max;
+-		     dbm_cur++, dbm_cnt++)
+-		{
+-			entry.dbm = dbm_cur;
+-			entry.mw  = iwinfo_dbm2mw(dbm_cur);
++	NLA_PUT_FLAG(cv->msg, NL80211_ATTR_SPLIT_WIPHY_DUMP);
++	if (nl80211_send(cv, nl80211_get_txpwrlist_cb, &ctx))
++		goto out;
+ 
+-			memcpy(&buf[dbm_cnt * sizeof(entry)], &entry, sizeof(entry));
+-		}
++	dbm_max = (ctx.dbm_max >= 0) ? ctx.dbm_max : ctx.dbm_band_max;
++	if (dbm_max < 0)
++		goto out;
+ 
+-		entry.dbm = dbm_max;
+-		entry.mw  = iwinfo_dbm2mw(dbm_max);
++	for (dbm_cur = 0, dbm_cnt = 0;
++	     dbm_cur <= dbm_max && (dbm_cnt + 1) * (int)sizeof(entry) <= IWINFO_BUFSIZE;
++	     dbm_cur++, dbm_cnt++)
++	{
++		entry.dbm = dbm_cur;
++		entry.mw  = iwinfo_dbm2mw(dbm_cur);
+ 
+ 		memcpy(&buf[dbm_cnt * sizeof(entry)], &entry, sizeof(entry));
+-		dbm_cnt++;
+-
+-		*len = dbm_cnt * sizeof(entry);
+-		return 0;
+ 	}
+ 
++	*len = dbm_cnt * sizeof(entry);
++	return 0;
++
++nla_put_failure:
++	nl80211_free(cv);
++out:
++	*len = 0;
+ 	return -1;
+ }
+ 
+@@ -3069,21 +3273,67 @@
+ 	return -1;
+ }
+ 
++struct nl80211_freqlist_ctx {
++	struct nl80211_array_buf arr;
++	int radio_idx;
++	uint8_t uci_band;
++	struct nl80211_freq_range ranges[NL80211_MAX_RADIO_RANGES];
++	int n_ranges;
++};
++
+ static int nl80211_get_freqlist_cb(struct nl_msg *msg, void *arg)
+ {
+-	int bands_remain, freqs_remain;
++	int bands_remain, freqs_remain, radios_rem;
+ 
+-	struct nl80211_array_buf *arr = arg;
++	struct nl80211_freqlist_ctx *ctx = arg;
++	struct nl80211_array_buf *arr = &ctx->arr;
+ 	struct iwinfo_freqlist_entry *e;
++	int max_entries = IWINFO_BUFSIZE / sizeof(*e);
+ 
+ 	struct nlattr **attr = nl80211_parse(msg);
+ 	struct nlattr *bands[NL80211_BAND_ATTR_MAX + 1];
+ 	struct nlattr *freqs[NL80211_FREQUENCY_ATTR_MAX + 1];
+-	struct nlattr *band, *freq;
++	struct nlattr *band, *freq, *radio;
+ 
+ 	e = arr->buf;
+ 	e += arr->count;
+ 
++	if (ctx->radio_idx >= 0 && attr[NL80211_ATTR_WIPHY_RADIOS]) {
++		nla_for_each_nested(radio, attr[NL80211_ATTR_WIPHY_RADIOS], radios_rem)
++		{
++			struct nlattr *rtb[NL80211_WIPHY_RADIO_ATTR_MAX + 1];
++			struct nlattr *rattr;
++			int rrem;
++
++			if (nla_parse_nested(rtb, NL80211_WIPHY_RADIO_ATTR_MAX, radio, NULL) ||
++			    !rtb[NL80211_WIPHY_RADIO_ATTR_INDEX])
++				continue;
++
++			if ((int)nla_get_u32(rtb[NL80211_WIPHY_RADIO_ATTR_INDEX]) != ctx->radio_idx)
++				continue;
++
++			nla_for_each_nested(rattr, radio, rrem)
++			{
++				struct nlattr *ftb[NL80211_WIPHY_RADIO_FREQ_ATTR_MAX + 1];
++
++				if (nla_type(rattr) != NL80211_WIPHY_RADIO_ATTR_FREQ_RANGE)
++					continue;
++				if (nla_parse_nested(ftb, NL80211_WIPHY_RADIO_FREQ_ATTR_MAX, rattr, NULL) ||
++				    !ftb[NL80211_WIPHY_RADIO_FREQ_ATTR_START] ||
++				    !ftb[NL80211_WIPHY_RADIO_FREQ_ATTR_END])
++					continue;
++
++				if (ctx->n_ranges < NL80211_MAX_RADIO_RANGES) {
++					ctx->ranges[ctx->n_ranges].start_mhz =
++						nla_get_u32(ftb[NL80211_WIPHY_RADIO_FREQ_ATTR_START]) / 1000;
++					ctx->ranges[ctx->n_ranges].end_mhz =
++						nla_get_u32(ftb[NL80211_WIPHY_RADIO_FREQ_ATTR_END]) / 1000;
++					ctx->n_ranges++;
++				}
++			}
++		}
++	}
++
+ 	if (attr[NL80211_ATTR_WIPHY_BANDS]) {
+ 		nla_for_each_nested(band, attr[NL80211_ATTR_WIPHY_BANDS], bands_remain)
+ 		{
+@@ -3093,6 +3343,9 @@
+ 			if (bands[NL80211_BAND_ATTR_FREQS]) {
+ 				nla_for_each_nested(freq, bands[NL80211_BAND_ATTR_FREQS], freqs_remain)
+ 				{
++					if (arr->count >= max_entries)
++						break;
++
+ 					nla_parse(freqs, NL80211_FREQUENCY_ATTR_MAX,
+ 						  nla_data(freq), nla_len(freq), NULL);
+ 
+@@ -3100,6 +3353,7 @@
+ 					    freqs[NL80211_FREQUENCY_ATTR_DISABLED])
+ 						continue;
+ 
++					memset(e, 0, sizeof(*e));
+ 					e->band = nl80211_get_band(band->nla_type);
+ 					e->mhz = nla_get_u32(freqs[NL80211_FREQUENCY_ATTR_FREQ]);
+ 					e->channel = nl80211_freq2channel(e->mhz);
+@@ -3140,20 +3394,63 @@
+ static int nl80211_get_freqlist(const char *ifname, char *buf, int *len)
+ {
+ 	struct nl80211_msg_conveyor *cv;
+-	struct nl80211_array_buf arr = { .buf = buf, .count = 0 };
++	struct nl80211_freqlist_ctx ctx = { .arr = { .buf = buf, .count = 0 }, .radio_idx = -1 };
+ 	uint32_t features = nl80211_get_protocol_features(ifname);
+ 	int flags;
+ 
++	nl80211_uci_radio_info(ifname, &ctx.radio_idx, &ctx.uci_band);
++	if (ctx.radio_idx < 0 && nl80211_is_ifname(ifname)) {
++		uint32_t rmask = 0;
++		nl80211_request(ifname, NL80211_CMD_GET_INTERFACE, 0,
++		                nl80211_get_vif_radio_mask_cb, &rmask);
++		if (rmask && !(rmask & (rmask - 1))) {
++			for (int i = 0; i < 32; i++) {
++				if (rmask & (1U << i)) {
++					ctx.radio_idx = i;
++					break;
++				}
++			}
++		}
++	}
++
+ 	flags = features & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP ? NLM_F_DUMP : 0;
+ 	cv = nl80211_msg(ifname, NL80211_CMD_GET_WIPHY, flags);
+ 	if (!cv)
+ 		goto out;
+ 
+ 	NLA_PUT_FLAG(cv->msg, NL80211_ATTR_SPLIT_WIPHY_DUMP);
+-	if (nl80211_send(cv, nl80211_get_freqlist_cb, &arr))
++	if (nl80211_send(cv, nl80211_get_freqlist_cb, &ctx))
+ 		goto out;
+ 
+-	*len = arr.count * sizeof(struct iwinfo_freqlist_entry);
++	if (ctx.n_ranges > 0 || ctx.uci_band) {
++		struct iwinfo_freqlist_entry *entries = (struct iwinfo_freqlist_entry *)buf;
++		int i, j, out_cnt = 0;
++
++		for (i = 0; i < ctx.arr.count; i++) {
++			bool keep = false;
++
++			if (ctx.n_ranges > 0) {
++				for (j = 0; j < ctx.n_ranges; j++) {
++					if ((uint32_t)entries[i].mhz >= ctx.ranges[j].start_mhz &&
++					    (uint32_t)entries[i].mhz <= ctx.ranges[j].end_mhz) {
++						keep = true;
++						break;
++					}
++				}
++			} else if (ctx.uci_band) {
++				keep = (entries[i].band == ctx.uci_band);
++			}
++
++			if (keep) {
++				if (out_cnt != i)
++					entries[out_cnt] = entries[i];
++				out_cnt++;
++			}
++		}
++		ctx.arr.count = out_cnt;
++	}
++
++	*len = ctx.arr.count * sizeof(struct iwinfo_freqlist_entry);
+ 	return 0;
+ 
+ nla_put_failure:
+@@ -3392,31 +3689,46 @@
+ struct chan_info {
+ 	int width;
+ 	int mode;
++	uint8_t pref_band;
+ };
+ 
+ static int nl80211_get_htmode_cb(struct nl_msg *msg, void *arg)
+ {
+ 	struct nlattr **tb = nl80211_parse(msg);
++	struct nlattr *link_tb[NL80211_ATTR_MAX + 1];
+ 	struct nlattr *cur;
+ 	struct chan_info *chn = arg;
+ 
+ 	if ((cur = tb[NL80211_ATTR_CHANNEL_WIDTH]))
++	{
+ 		chn->width = nla_get_u32(cur);
+ 
+-	if ((cur = tb[NL80211_ATTR_BSS_HT_OPMODE]))
+-		chn->mode = nla_get_u32(cur);
++		if ((cur = tb[NL80211_ATTR_BSS_HT_OPMODE]))
++			chn->mode = nla_get_u32(cur);
++	}
++	else if (tb[NL80211_ATTR_MLO_LINKS] &&
++	         !nl80211_mlo_pick_link(tb[NL80211_ATTR_MLO_LINKS], chn->pref_band,
++	                                NL80211_ATTR_CHANNEL_WIDTH, link_tb))
++	{
++		chn->width = nla_get_u32(link_tb[NL80211_ATTR_CHANNEL_WIDTH]);
++
++		if ((cur = link_tb[NL80211_ATTR_BSS_HT_OPMODE]))
++			chn->mode = nla_get_u32(cur);
++	}
+ 
+ 	return NL_SKIP;
+ }
+ 
+ static int nl80211_get_htmode(const char *ifname, int *buf)
+ {
+-	struct chan_info chn = { 0 };
++	struct chan_info chn = { .width = -1, .mode = -1 };
+ 	char *res, b[2] = { 0 };
+ 	int err;
+ 	bool he = false;
+ 	bool eht = false;
+ 
++	nl80211_uci_radio_info(ifname, NULL, &chn.pref_band);
++
+ 	res = nl80211_phy2ifname(ifname);
+ 	*buf = 0;
+ 

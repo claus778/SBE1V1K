@@ -1,0 +1,79 @@
+From: SBE1V1K-OpenWrt
+Subject: luci: fix Wi-Fi frequency, bandwidth, and TX power display on multi-radio MLO
+
+- Avoid displaying '0 GHz', '(0.000 GHz)', or 'null dBm' when runtime
+  frequency or TX power is temporarily unavailable (e.g. during DFS CAC).
+- Restrict HT/HE/EHT channel widths to valid widths for the radio's band
+  (no 80/160/320 MHz on 2.4 GHz, no 320 MHz on 5 GHz).
+- Fall back to UCI 'band' in getRadioBand() if 'channels' is not set.
+
+---
+--- a/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
++++ b/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
+@@ -173,8 +173,8 @@
+ 		_('SSID'),       radioNet.getSSID() ?? '?',
+ 		_('BSSID'),      is_assoc ? bssid : null,
+ 		_('Encryption'), is_assoc ? radioNet.getActiveEncryption() ?? _('None') : null,
+-		_('Channel'),    is_assoc ? `${radioNet.getChannel()} (${radioNet.getFrequency() ?? 0} ${_('GHz')})` : null,
+-		_('Tx-Power'),   is_assoc ? `${radioNet.getTXPower()} ${_('dBm')}` : null,
++		_('Channel'),    is_assoc ? `${radioNet.getChannel()} (${radioNet.getFrequency() ?? '?'} ${_('GHz')})` : null,
++		_('Tx-Power'),   (is_assoc && radioNet.getTXPower() != null) ? `${radioNet.getTXPower()} ${_('dBm')}` : null,
+ 		_('Signal'),     is_assoc ? `${radioNet.getSignal()} ${_('dBm')}` : null,
+ 		_('Noise'),      (is_assoc && noise != null) ? `${noise} ${_('dBm')}` : null,
+ 		_('Bitrate'),    is_assoc ? `${radioNet.getBitRate() ?? 0} ${_('Mbit/s')}` : null,
+@@ -362,6 +362,9 @@
+ 			const htmodelist = L.toArray(wifidevs ? wifidevs.getHTModes() : null)
+ 				.reduce(function(o, v) { o[v] = true; return o; }, {});
+ 
++			const allow_80 = this.channels['5g'].length > 3 || this.channels['6g'].length > 3;
++			const allow_320 = this.channels['6g'].length > 3;
++
+ 			this.htmodes = {
+ 				'': [ '', '-', { available: true } ],
+ 				'n': [
+@@ -377,15 +380,15 @@
+ 				'ax': [
+ 					'HE20', '20 MHz', { available: htmodelist.HE20 },
+ 					'HE40', '40 MHz', { available: htmodelist.HE40 },
+-					'HE80', '80 MHz', { available: htmodelist.HE80 },
+-					'HE160', '160 MHz', { available: htmodelist.HE160 }
++					'HE80', '80 MHz', { available: htmodelist.HE80 && allow_80 },
++					'HE160', '160 MHz', { available: htmodelist.HE160 && allow_80 }
+ 				],
+ 				'be': [
+ 					'EHT20', '20 MHz', { available: htmodelist.EHT20 },
+ 					'EHT40', '40 MHz', { available: htmodelist.EHT40 },
+-					'EHT80', '80 MHz', { available: htmodelist.EHT80 },
+-					'EHT160', '160 MHz', { available: htmodelist.EHT160 },
+-					'EHT320', '320 MHz', { available: htmodelist.EHT320 }
++					'EHT80', '80 MHz', { available: htmodelist.EHT80 && allow_80 },
++					'EHT160', '160 MHz', { available: htmodelist.EHT160 && allow_80 },
++					'EHT320', '320 MHz', { available: htmodelist.EHT320 && allow_320 }
+ 				]
+ 			};
+ 
+@@ -427,8 +430,12 @@
+ 		const nums = String(uci.get('wireless', section_id, 'channels') ?? '')
+ 			.split(/[^0-9]+/).filter(n => n.length).map(n => +n);
+ 
+-		if (!nums.length)
++		if (!nums.length) {
++			const b = uci.get('wireless', section_id, 'band');
++			if (b == '2g' || b == '5g' || b == '6g' || b == '60g')
++				return b;
+ 			return null;
++		}
+ 
+ 		const lo = Math.min(...nums), hi = Math.max(...nums);
+ 
+--- a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
++++ b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
+@@ -168,7 +168,7 @@
+ 			E('div', { class: 'ifacebox-body left' }, [
+ 				L.itemlist(E('span'), [
+ 					_('Type'), radio.getI18n().replace(/^Generic | Wireless Controller .+$/g, ''),
+-					_('Channel'), chan ? '%d (%.3f %s)'.format(chan, freq, _('GHz')) : '-',
++					_('Channel'), chan ? (freq ? '%d (%.3f %s)'.format(chan, freq, _('GHz')) : '%d'.format(chan)) : '-',
+ 					_('Bitrate'), rate ? '%d %s'.format(rate, _('Mbit/s')) : '-',
+ 				]),
+ 				E('div', {}, badges)
