@@ -16,8 +16,22 @@ for feed in packages luci routing telephony; do
 	[ -d "feeds/$feed/.git" ] || NEED_CLONE=1
 done
 
-# Reset local tracked changes in git-backed feeds so feed updates and stacked
-# sbe-patches always apply cleanly from a known state.
+STAMP_FILE="feeds/.sbe-patches.stamp"
+PATCH_HASH=$(cat feeds.conf.default sbe-patches/feeds/packages/*.patch sbe-patches/feeds/luci/*.patch 2>/dev/null | sha256sum | awk '{print $1}')
+
+# Fast path: if all feeds exist, patches match our stamp, and QCA overrides
+# are already linked, avoid resetting feed git trees (preserves Makefile mtimes
+# so incremental builds don't recompile perl/luci/etc.).
+if [ "$FORCE_UPDATE" = 0 ] && [ "$NEED_CLONE" = 0 ] && \
+   [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null)" = "$PATCH_HASH" ] && \
+   [ -L package/feeds/qca_nss/qca-ssdk ] && [ -L package/feeds/qca_wlan_open/mac80211 ] && \
+   [ -L package/feeds/qca_hostapd/hostapd ]; then
+	echo "feeds: already patched & installed (pass --update to refresh)"
+	exit 0
+fi
+
+# Reset local tracked/untracked changes in git-backed feeds so feed updates and
+# stacked sbe-patches always apply cleanly from a known state.
 for feed in packages luci routing telephony; do
 	if [ -d "feeds/$feed/.git" ]; then
 		git -C "feeds/$feed" checkout -q -- . || true
@@ -47,3 +61,5 @@ done
 ./scripts/feeds install -f -p qca_wlan_open mac80211 wifi-scripts
 ./scripts/feeds install -f -p qca_nss qca-nss-dp qca-ssdk
 ./scripts/feeds install -f -p qca_hostapd hostapd
+
+echo "$PATCH_HASH" > "$STAMP_FILE"

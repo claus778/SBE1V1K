@@ -141,6 +141,7 @@ define Device/askey_sbe1v1k
 		orangeyoo-sbe1v1k-bdf sbe-pppoe-padt sbe1v1k-fixes \
 		kmod-hwmon-pwmfan kmod-leds-pwm kmod-qca-nss-ecm-standard \
 		-kmod-qca-nss-eip -kmod-qca-nss-eip-crypto -kmod-qca-nss-eip-ipsec \
+		-kmod-ata-core -kmod-ata-ahci -kmod-ata-ahci-platform \
 		-dnsmasq-dhcpv6 dnsmasq-full -mwan3 -syslog-ng \
 		luci-theme-argon luci-app-argon-config \
 		luci-app-turboacc luci-i18n-turboacc-zh-cn \
