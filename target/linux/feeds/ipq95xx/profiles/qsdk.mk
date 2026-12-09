@@ -7,7 +7,7 @@ define Profile/SBE1V1K
 		wififw_mount_script rproc-fw-mount kmod-bootconfig \
 		ethtool ip-full ip-bridge conntrack nftables \
 		kmod-nft-netdev kmod-nft-offload \
-		kmod-nf-nathelper-extra kmod-nf-nathelper kmod-ipt-nathelper-rtsp \
+		kmod-nf-nathelper-extra kmod-nf-nathelper \
 		kmod-gre6 464xlat 6rd map ds-lite iperf3 \
 		-dnsmasq dnsmasq-full luci-app-firewall luci-app-package-manager \
 		luci-proto-ipv6 luci-proto-ppp \

@@ -14,6 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 #include <linux/module.h>
+#include <linux/ip.h>
+#include <linux/if_arp.h>
 #include <linux/l2tp.h>
 #include <l2tp_core.h>
 #include <ppe_drv.h>
