@@ -35,16 +35,13 @@ else
   endif
 endif
 
+INITRAMFS_EXTRA_FILES := $(TOPDIR)/target/linux/feeds/ipq95xx/image/initramfs-base-files.txt
+
 include $(INCLUDE_DIR)/target.mk
 
 # QSDK 14 ships a complete self-contained Linux 6.6.116 patchset and overlay in
-# target/linux/feeds/ipq95xx/{patches,files}-6.6; disable OpenWrt generic 6.6
-# patches/files for this target so they do not collide with QSDK patches.
-GENERIC_BACKPORT_DIR :=
-GENERIC_PATCH_DIR :=
-GENERIC_HACK_DIR :=
-GENERIC_FILES_DIR :=
-INITRAMFS_EXTRA_FILES := $(PLATFORM_DIR)/image/initramfs-base-files.txt
+# target/linux/feeds/ipq95xx/{patches,files}-6.6; generic/* dirs are cleared
+# in include/target.mk when CONFIG_TARGET_ipq95xx=y.
 
 DEFAULT_PACKAGES += \
 	e2fsprogs uboot-envtools kmod-leds-gpio kmod-gpio-button-hotplug kmod-button-hotplug \
