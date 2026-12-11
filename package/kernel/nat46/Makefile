@@ -7,7 +7,7 @@ PKG_NAME:=nat46
 # drv/ppe_drv/tun module calls the newer nat46 API (xlate_6_to_4) that the
 # old 2022-09-19 snapshot does not export.
 PKG_MIRROR_HASH:=5d5c14bbb700490a9357c2c8baffd52615f3b572f82eb2fcbfc530bd23f2cdc3
-PKG_SOURCE_URL:=https://gh-proxy.org/https://github.com/ayourtch/nat46.git
+PKG_SOURCE_URL:=https://github.com/ayourtch/nat46.git
 PKG_SOURCE_DATE:=2025-11-04
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_VERSION:=adb2f72e6fb81ee11b54513d384b68e3c3d93464

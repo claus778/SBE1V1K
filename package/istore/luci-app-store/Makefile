@@ -22,7 +22,7 @@ PKG_HASH:=9aec741aa5675347bc5a818acb285901bddf309af8ae402dd898336751de38be
 
 PKG_SOURCE_URL_FILE:=v$(ISTORE_UI_VERSION)-$(ISTORE_UI_RELEASE).tar.gz
 PKG_SOURCE:=istore-ui-$(PKG_SOURCE_URL_FILE)
-PKG_SOURCE_URL:=https://gh-proxy.org/https://github.com/linkease/istore-ui/archive/refs/tags https://github.com/linkease/istore-ui/archive/refs/tags
+PKG_SOURCE_URL:=https://github.com/linkease/istore-ui/archive/refs/tags
 
 PKG_MAINTAINER:=jjm2473 <jjm2473@gmail.com>
 

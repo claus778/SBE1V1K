@@ -84,7 +84,7 @@
 ## 4. 构建与维护指令
 
 ### 4.1 首次一键编译
-> 若国内网络拉取 GitHub/源码慢，先设置代理（`feeds.conf.default` 已配置 `gh-proxy.org`）：
+> 若国内网络拉取 GitHub/源码慢，先设置代理环境变量：
 > ```bash
 > export http_proxy=http://127.0.0.1:7890 https_proxy=http://127.0.0.1:7890
 > ```

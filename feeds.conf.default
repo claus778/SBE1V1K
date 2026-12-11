@@ -1,7 +1,7 @@
-src-git packages https://gh-proxy.org/https://github.com/openwrt/packages.git;openwrt-24.10
-src-git luci https://gh-proxy.org/https://github.com/openwrt/luci.git;openwrt-24.10
-src-git routing https://gh-proxy.org/https://github.com/openwrt/routing.git;openwrt-24.10
-src-git telephony https://gh-proxy.org/https://github.com/openwrt/telephony.git;openwrt-24.10
+src-git packages https://github.com/openwrt/packages.git;openwrt-24.10
+src-git luci https://github.com/openwrt/luci.git;openwrt-24.10
+src-git routing https://github.com/openwrt/routing.git;openwrt-24.10
+src-git telephony https://github.com/openwrt/telephony.git;openwrt-24.10
 src-link qca_nss        ../qca/feeds/nss
 src-link qca_packages   ../qca/feeds/packages
 src-link qca_routing    ../qca/feeds/routing
