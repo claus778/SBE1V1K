@@ -35,8 +35,10 @@
 
 ### 3.1 QSDK 14 内核、NSS 硬件加速与目标平台
 - `target/linux/feeds/ipq95xx/`：移植 IPQ9574 / SBE1V1K DTS、内核 6.6.116 补丁、精简 `Profile/SBE1V1K`（`profiles/qsdk.mk`）与 `Device/askey_sbe1v1k`（`image/generic.mk`）。
-- `target/linux/feeds/ipq95xx/config-6.6`：启用 `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y`，显式设置 `# CONFIG_UCLAMP_TASK is not set` 避免 `syncconfig` 非交互阻塞，并关闭内核 DWARF 调试符号（`CONFIG_DEBUG_INFO_NONE=y`）加快内核编译。
-- `qca/feeds/nss/clients/qca-nss-ecm/Makefile`：将大内存（2 GB）设备的 `net.netfilter.nf_conntrack_max` 默认上限从 `26624` 提升至 `65536`。
+- `target/linux/feeds/ipq95xx/config-6.6`：启用 `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y` 与 `CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y`（`-O2` 性能优先编译），显式设置 `# CONFIG_UCLAMP_TASK is not set` 避免 `syncconfig` 非交互阻塞，并关闭内核 DWARF 调试符号（`CONFIG_DEBUG_INFO_NONE=y`）加快内核编译。
+- `qca/feeds/nss/clients/qca-nss-ecm/Makefile`：将大内存（2 GB）设备的 `net.netfilter.nf_conntrack_max` 默认上限提升至 `131072`。
+- `qca/feeds/wlan-open/mac80211/files/lib/smp_affinity_settings.sh`：将 `askey,sbe1v1k` / `orangeyoo,sbe1v1k` / `sbe1v1k` 加入 `ap-al02-c4`（PCIe 1/2/3 三颗 QCN9224/9274）四核中断绑核分支，并修复 `enable_affinity_ds()` 兼容 `ppe_ds_enable` 返回 `Y` 或 `1`，彻底打散 Wi-Fi 7 与 PPE-DS 中断到 CPU0~3。
+- `qca/feeds/nss/base/qca-nss-dp/files/qca-nss-dp.init`、`02_skb_recycler`、`90-sbe-10g.conf`、`sbe-10g-offload`、`sbe-mesh-accel`：EDMA RPS 4 核全开；2 GB 内存机型 SKB 回收池扩容至 `4096/1024`；增加 10G NAPI/backlog 队列与 TFO 调优；启动时对 `eth0~3` 兜底 `noqueue` 确保 PPE 生效；`sfe_fast_xmit` 仅在配置 802.11s Mesh 时关闭，单路由模式保持开启。
 - `qca/`：引入 QSDK 14 NSS/PPE/SFE/ECM/SSDK、Wi-Fi 7 (`ath12k` PPE-DS + QCA `hostapd`/`wifi-scripts`) 以及 `qca/src/u-boot-2025`（供 `sysupgrade-helper` 使用）。
 - `package/firmware/orangeyoo-sbe1v1k-firmware-qcn9224` & `orangeyoo-sbe1v1k-bdf`：QCN9224 无线固件与 BDF 校准数据。
 - `package/kernel/nat46/`：升级至 `2025-11-04` 并补齐 QSDK MAP-T API 与 staging 头文件，满足 `qca-nss-ppe` 依赖。

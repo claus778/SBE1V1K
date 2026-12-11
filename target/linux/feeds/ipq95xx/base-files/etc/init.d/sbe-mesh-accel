@@ -16,6 +16,12 @@ START=99
 
 start() {
 	local lock=/var/run/sbe-mesh-accel.lock knob=/proc/sys/net/ecm/sfe_fast_xmit_enable
+	# Only disable SFE fast_xmit when an 802.11s mesh interface is actually configured;
+	# standalone AP mode keeps fast_xmit=1 for maximum SFE forwarding throughput.
+	if ! uci -q show wireless 2>/dev/null | grep -q "\.mode='mesh'"; then
+		[ -w "$knob" ] && [ "$(cat "$knob" 2>/dev/null)" = 0 ] && echo 1 > "$knob"
+		return 0
+	fi
 	[ "$(cat "$knob" 2>/dev/null)" = 0 ] && return 0
 	# a lock older than the wait window is what a killed waiter left behind
 	if [ -d "$lock" ]; then

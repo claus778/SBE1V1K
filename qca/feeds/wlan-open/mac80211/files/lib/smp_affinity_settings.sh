@@ -143,8 +143,8 @@ enable_affinity_hk10() {
 }
 
 enable_affinity_ds() {
-	enable_affinity_for_ds=$(cat /sys/module/ath12k/parameters/ppe_ds_enable)
-	if [ -n "$enable_affinity_for_ds" ] && [ $enable_affinity_for_ds == '1' ]; then
+	enable_affinity_for_ds=$(cat /sys/module/ath12k/parameters/ppe_ds_enable 2>/dev/null)
+	if [ "$enable_affinity_for_ds" = "1" ] || [ "$enable_affinity_for_ds" = "Y" ]; then
 		if [ -f "/etc/init.d/qca-nss-ppe-ds" ]; then
 			echo "Configure Affinity for PPE DS" > /dev/ttyMSM0
 			/etc/init.d/qca-nss-ppe-ds start
@@ -2022,8 +2022,11 @@ enable_smp_affinity_wifi() {
 			ap-al02-c8 | \
 			ap-al02-c10 | \
 			ap-al05 | \
-			rdp492)
-					#case for rdp433 (QCN9274 2.4, 5, 6 GHz)
+			rdp492 | \
+			askey,sbe1v1k | \
+			orangeyoo,sbe1v1k | \
+			sbe1v1k)
+					#case for rdp433 / SBE1V1K (QCN9274/QCN9224 2.4, 5, 6 GHz)
 					enable_affinity_al02_c4
 					;;
 			ap-al02-c20)

@@ -30,7 +30,7 @@ enable_rps() {
 	# Default to 4 cores (threshold 8) and 3 RPS cores, use 5 RPS cores
 	# (threshold 16) for IPQ96XX
 	local core_threshold=8
-	local num_cores=3
+	local num_cores=4
 
 	local arch=$(uname -m 2>/dev/null)
 
