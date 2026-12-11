@@ -26,7 +26,7 @@
   git diff --stat openwrt-24.10..main
   ```
 - **内核版本**：QSDK 14 Linux `6.6.116`（OpenWrt 发行版本标识 `24.10.8`，非 SNAPSHOT）
-- **精简范围**：仅构建 `askey_sbe1v1k` 单机型固件（`Profile/SBE1V1K`），集成 Argon 主题、TurboACC、iStore 与自研 `luci-app-sbe-sysctrl`，不包含 PassWall / OpenClash / Samba4 / StrongSwan / PON / 音频 / 蓝牙 / 实验室测试工具。
+- **精简范围**：仅构建 `askey_sbe1v1k` 单机型固件（`Profile/SBE1V1K`），集成 Argon 主题、UPnP（替代不兼容的 FullCone/TurboACC）、iStore 与自研 `luci-app-sbe-sysctrl`（含 CPU 调频、PWM 风扇温控与高通 PPE/PPE-DS 实时硬件加速监控），不包含 TurboACC / PassWall / OpenClash / Samba4 / StrongSwan / PON / MACsec / 音频 / 蓝牙 / 实验室测试工具。
 - **实测产物**：`openwrt-24.10.8-r0+29343-180b4e0d80-ipq95xx-generic-askey_sbe1v1k-squashfs-sysupgrade.bin`（约 50 MB）
 
 ---
@@ -35,7 +35,8 @@
 
 ### 3.1 QSDK 14 内核、NSS 硬件加速与目标平台
 - `target/linux/feeds/ipq95xx/`：移植 IPQ9574 / SBE1V1K DTS、内核 6.6.116 补丁、精简 `Profile/SBE1V1K`（`profiles/qsdk.mk`）与 `Device/askey_sbe1v1k`（`image/generic.mk`）。
-- `target/linux/feeds/ipq95xx/config-6.6`：启用 `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y`，并显式设置 `# CONFIG_UCLAMP_TASK is not set` 避免 `syncconfig` 非交互阻塞。
+- `target/linux/feeds/ipq95xx/config-6.6`：启用 `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y`，显式设置 `# CONFIG_UCLAMP_TASK is not set` 避免 `syncconfig` 非交互阻塞，并关闭内核 DWARF 调试符号（`CONFIG_DEBUG_INFO_NONE=y`）加快内核编译。
+- `qca/feeds/nss/clients/qca-nss-ecm/Makefile`：将大内存（2 GB）设备的 `net.netfilter.nf_conntrack_max` 默认上限从 `26624` 提升至 `65536`。
 - `qca/`：引入 QSDK 14 NSS/PPE/SFE/ECM/SSDK、Wi-Fi 7 (`ath12k` PPE-DS + QCA `hostapd`/`wifi-scripts`) 以及 `qca/src/u-boot-2025`（供 `sysupgrade-helper` 使用）。
 - `package/firmware/orangeyoo-sbe1v1k-firmware-qcn9224` & `orangeyoo-sbe1v1k-bdf`：QCN9224 无线固件与 BDF 校准数据。
 - `package/kernel/nat46/`：升级至 `2025-11-04` 并补齐 QSDK MAP-T API 与 staging 头文件，满足 `qca-nss-ppe` 依赖。
@@ -62,17 +63,19 @@
 - `package/network/utils/iwinfo/patches/130-add-qcn9224-device-id.patch`：在 `devices.txt` 注册 `0x17cb:0x1109` → `Qualcomm QCN9224/9274`，替换默认的 `Generic MAC80211`。
 - `qca/feeds/wlan-open/mac80211/wifi-scripts/files/lib/netifd/wireless/mac80211.sh`：修复 2.4 GHz `EHT40` / `HE40` 下 `channel=auto` 写入非法 `vht_oper_centr_freq_seg0_idx=-2` 以及部分信道中心频点错位导致无法协商 40 MHz 的问题。
 
-### 3.5 原生 CPU 调频与 PWM 风扇控制插件（`package/luci-app-sbe-sysctrl/`）
+### 3.5 原生性能、温控与高通硬件加速监控插件（`package/luci-app-sbe-sysctrl/`）
 - 纯 OpenWrt 24.10 LuCI JS + `rpcd-ucode` 实现（无 Lua 依赖），菜单位于 **系统 → CPU 调频与风扇控制**，并在 **状态 → 概览** 挂载实时状态卡片（`15_sbe_sysctrl.js`）。
 - 支持 CPU 调频策略切换（默认 `schedutil`，支持 `ondemand`/`performance`/`conservative`/`powersave`/`userspace`，内置自动回退与 OEM `ondemand` 参数）、最小/最大频率限幅、升频阈值配置。
 - 支持 PWM 风扇三模式：出厂自动 4 档（40/50/65/80 °C）、自定义 4 档温控曲线（写入 `top-glue-thermal` trip points）、手动 PWM 占空比（配 `sbe-fan-guard` 守护进程：≥85 °C 强制满速 255，≤75 °C 自动恢复）。
+- 实时读取并展示 **高通 PPE IPv4/IPv6 硬件加速连接数（TCP/UDP）、SFE 加速数、Wi-Fi 7 PPE-DS 直通节点数与 Conntrack 实时连接数**，取代无实际作用且易误触的 `luci-app-turboacc`。
 - 解决了开机冲突：`sbe-sysctrl` 使用 `START=99`，同时 `target/linux/feeds/ipq95xx/base-files/etc/init.d/sbe-cpufreq` 检测到 `sbe-sysctrl` 启用时自动让位。
 
 ### 3.6 固件配置精简与优化（`configs/sbe1v1k.config` & `profiles/qsdk.mk`）
 - 发行版信息：`OpenWrt 24.10.8`（`CONFIG_VERSIONOPT=y`, `CONFIG_VERSION_FILENAMES=y`）。
-- 移除与 `CONFIG_KERNEL_SWAP=n` 矛盾的 `zram-swap`，移除 `kmod-ipt-nathelper-rtsp`（省去整套 Perl 编译）、`kmod-qca-nss-ppe-mirror-test`、`464xlat`/`6rd`/`map`/`ds-lite`。
-- `CONFIG_WPA_MSG_MIN_PRIORITY=3`（替换原 `0`，大幅精简 `wpad` 调试日志与开销）、关闭 `CONFIG_WPA_MQTT_SUPPORT`（移除 `libmosquitto-ssl`）、`CONFIG_TARGET_PREINIT_TIMEOUT=2`（保留 2 秒 Failsafe 救砖窗口）。
-- 保留 `package/sbe1v1k-fixes` 与 `target/linux/feeds/ipq95xx/base-files` 硬件优化：10G LAN 保留 GSO/TSO、2.5G WAN `eth1` 关闭 TSO/GSO 防断流、16 MB TCP 缓冲区、默认 CUBIC 拥塞控制、强制关闭 fw4 flowtable 确保 ECM/PPE 独占硬件加速。
+- 移除 `luci-app-turboacc`（其 4 个开关均与高通 PPE / Wi-Fi 冲突），改配 `luci-app-upnp` + 中文语言包支持主机游戏 Open NAT。
+- 移除与 `CONFIG_KERNEL_SWAP=n` 矛盾的 `zram-swap`，移除 `kmod-ipt-nathelper-rtsp`（省去整套 Perl 编译）、`kmod-qca-nss-ppe-mirror-test`、`kmod-qca-nss-macsec`/`kmod-macsec`/`kmod-qcom-lnx-phy-macsec`、`464xlat`/`6rd`/`map`/`ds-lite`。
+- `CONFIG_WPA_MSG_MIN_PRIORITY=3`（替换原 `0`，大幅精简 `wpad` 调试日志与开销）、关闭 `CONFIG_WPA_MQTT_SUPPORT`（移除 `libmosquitto-ssl`）、关闭 `CONFIG_KERNEL_DEBUG_INFO`、`CONFIG_TARGET_PREINIT_TIMEOUT=2`（保留 2 秒 Failsafe 救砖窗口）。
+- 保留 `package/sbe1v1k-fixes` 与 `target/linux/feeds/ipq95xx/base-files` 硬件优化：10G LAN 保留 GSO/TSO、2.5G WAN `eth1` 关闭 TSO/GSO 防断流、16 MB TCP 缓冲区、默认 CUBIC 拥塞控制、强制关闭 fw4 flowtable 确保 ECM/PPE 独占硬件加速。**切勿安装 `irqbalance`**（高通 `smp_affinity_settings.sh` 已为 10G 与 PPE-DS 做好四核中断绑定）。
 
 ---
 

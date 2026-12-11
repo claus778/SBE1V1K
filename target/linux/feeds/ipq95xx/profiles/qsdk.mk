@@ -14,9 +14,10 @@ define Profile/SBE1V1K
 		kmod-ath12k wpad-mesh-openssl hostapd-utils wpa-cli wifi-scripts \
 		$(NSS_COMMON) $(NSS_PPE) -kmod-qca-nss-ppe-mirror-test $(NSS_USERSPACE_OSS) \
 		$(SWITCH_SSDK_NOHNAT_PKGS) $(QCA_PHY_PKGS) \
+		-kmod-qcom-lnx-phy-macsec -kmod-macsec \
 		$(QCA_ECM_STANDARD) kmod-qca-nss-flowmgr kmod-qca-nss-sfe \
 		$(NSS_PLUGINS) $(ATH_CLIENT) $(EMESH_SP) \
-		kmod-qca-nss-macsec kmod-macvlan
+		kmod-macvlan
 endef
 
 define Profile/SBE1V1K/Description

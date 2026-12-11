@@ -117,7 +117,7 @@ else ifeq ($(CONFIG_LOWMEM_FLASH),y)
 else ifeq ($(CONFIG_KERNEL_IPQ_MEM_PROFILE),512)
 	echo 'net.netfilter.nf_conntrack_max=8192' >> $(1)/etc/sysctl.d/qca-nss-ecm.conf
 else
-	echo 'net.netfilter.nf_conntrack_max=26624' >> $(1)/etc/sysctl.d/qca-nss-ecm.conf
+	echo 'net.netfilter.nf_conntrack_max=65536' >> $(1)/etc/sysctl.d/qca-nss-ecm.conf
 endif
 endef
 

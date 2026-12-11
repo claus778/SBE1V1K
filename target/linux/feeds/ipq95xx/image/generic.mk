@@ -145,7 +145,7 @@ define Device/askey_sbe1v1k
 		-kmod-ata-core -kmod-ata-ahci -kmod-ata-ahci-platform \
 		-dnsmasq-dhcpv6 dnsmasq-full -mwan3 -syslog-ng \
 		luci-theme-argon luci-app-argon-config \
-		luci-app-turboacc luci-i18n-turboacc-zh-cn \
+		luci-app-upnp luci-i18n-upnp-zh-cn \
 		luci-app-store \
 		luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn \
 		luci-i18n-package-manager-zh-cn \

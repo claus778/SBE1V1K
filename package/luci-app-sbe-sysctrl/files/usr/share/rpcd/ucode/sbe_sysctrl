@@ -117,6 +117,42 @@ function get_thermal_and_fan_status() {
 	};
 }
 
+function get_offload_status() {
+	const ppe_v4 = read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/accelerated_count');
+	const ppe_v6 = read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/accelerated_count');
+	const ecm_loaded = (ppe_v4 != null || ppe_v6 != null);
+
+	const ds_param = read_str('/sys/module/ath12k/parameters/ppe_ds_enable');
+	const ppe_ds_enabled = (ds_param == 'Y' || ds_param == '1');
+	let ppe_ds_nodes = null;
+	const ds_info = readfile('/sys/kernel/debug/qca-nss-ppe/ppe_ds/ppe_ds_node_info');
+	if (ds_info) {
+		ppe_ds_nodes = 0;
+		for (let line in split(ds_info, /\n/)) {
+			const m = match(line, /Node_Enqueue_VP:\s*(-?[0-9]+)/);
+			if (m && +m[1] > 0)
+				ppe_ds_nodes++;
+		}
+	}
+
+	return {
+		ecm_loaded,
+		ppe_v4,
+		ppe_v4_tcp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/tcp_accelerated_count'),
+		ppe_v4_udp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/udp_accelerated_count'),
+		ppe_v6,
+		ppe_v6_tcp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/tcp_accelerated_count'),
+		ppe_v6_udp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/udp_accelerated_count'),
+		sfe_v4: read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv4/accelerated_count'),
+		sfe_v6: read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv6/accelerated_count'),
+		ecm_conns: read_int('/sys/kernel/debug/ecm/ecm_db/connection_count_simple'),
+		conntrack_count: read_int('/proc/sys/net/netfilter/nf_conntrack_count'),
+		conntrack_max: read_int('/proc/sys/net/netfilter/nf_conntrack_max'),
+		ppe_ds_enabled,
+		ppe_ds_nodes
+	};
+}
+
 const methods = {
 	status: {
 		call: function() {
@@ -124,7 +160,8 @@ const methods = {
 			return {
 				cpu: get_cpu_status(),
 				thermal: tf.thermal,
-				fan: tf.fan
+				fan: tf.fan,
+				offload: get_offload_status()
 			};
 		}
 	}
