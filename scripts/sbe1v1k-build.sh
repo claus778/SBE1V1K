@@ -7,6 +7,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+if [ "$(id -u)" -eq 0 ] && [ -z "${FORCE_UNSAFE_CONFIGURE:-}" ]; then
+	export FORCE_UNSAFE_CONFIGURE=1
+fi
+
 JOBS=$(nproc)
 while [ $# -gt 0 ]; do
 	case "$1" in
