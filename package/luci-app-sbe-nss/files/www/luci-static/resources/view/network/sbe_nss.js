@@ -169,9 +169,9 @@ function renderSummary(st, onSwitchCc) {
 
 	var sfeFastVal = (ecm.sfe_fast_xmit == null)
 		? [ E('span', {}, '-') ]
-		: (ecm.sfe_fast_xmit === 1
-			? [ badge('开启', 'sbe-ok') ]
-			: [ badge('关闭', 'sbe-warn') ]);
+		: (ecm.sfe_fast_xmit === 0
+			? [ badge('关闭', 'sbe-ok') ]
+			: [ badge('开启', 'sbe-warn') ]);
 
 	var availCc = Array.isArray(sc.available_tcp_cc) ? sc.available_tcp_cc : [];
 	var hasBbr = (availCc.indexOf('bbr') >= 0);

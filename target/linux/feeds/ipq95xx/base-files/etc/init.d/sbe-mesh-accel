@@ -1,27 +1,19 @@
 #!/bin/sh /etc/rc.common
-# SBE1V1K: 6G 802.11s mesh backhaul vs ECM/SFE.
-# SFE fast_xmit hands accelerated packets straight to the egress netdev;
-# for an 802.11s mesh point (phy00.2-mesh) they were lost, so bridged and
-# routed flows to clients behind the mesh stalled after a few packets
-# (iperf3 control reset, HTTPS hangs). With fast_xmit off SFE still
-# accelerates those flows through the normal xmit path. Checked on the
-# two-unit setup 2026-11-13.
+# SBE1V1K: keep ECM/SFE fast_xmit disabled for ath12k Wi-Fi 7 (both AP and
+# 802.11s mesh). SFE fast_xmit hands accelerated packets straight to the
+# egress netdev; on ath12k MLD VAPs and 802.11s mesh points this stalls
+# flows after a few packets (intermittent HTTPS/page load hangs while wired
+# stays normal). With fast_xmit off, PPE hardware offload and SFE normal xmit
+# continue to accelerate flows cleanly.
 #
 # The knob is a module variable: it is back at 1 whenever ecm is loaded
 # again. /etc/init.d/qca-nss-ecm therefore calls this script on every start
-# as well (a manual ecm restart used to stall the mesh until the next
-# reboot). The script is idempotent: nothing to do while the knob reads 0,
+# as well. The script is idempotent: nothing to do while the knob reads 0,
 # and one waiter at a time (boot: S26 through ecm, then S99 here).
 START=99
 
 start() {
 	local lock=/var/run/sbe-mesh-accel.lock knob=/proc/sys/net/ecm/sfe_fast_xmit_enable
-	# Only disable SFE fast_xmit when an 802.11s mesh interface is actually configured;
-	# standalone AP mode keeps fast_xmit=1 for maximum SFE forwarding throughput.
-	if ! uci -q show wireless 2>/dev/null | grep -q "\.mode='mesh'"; then
-		[ -w "$knob" ] && [ "$(cat "$knob" 2>/dev/null)" = 0 ] && echo 1 > "$knob"
-		return 0
-	fi
 	[ "$(cat "$knob" 2>/dev/null)" = 0 ] && return 0
 	# a lock older than the wait window is what a killed waiter left behind
 	if [ -d "$lock" ]; then
@@ -38,6 +30,6 @@ start() {
 		[ -w "$knob" ] || exit 0
 		[ "$(cat "$knob" 2>/dev/null)" = 0 ] && exit 0
 		echo 0 > "$knob"
-		logger -t sbe-mesh-accel "SFE fast_xmit off (802.11s mesh backhaul)"
+		logger -t sbe-mesh-accel "SFE fast_xmit off (ath12k Wi-Fi stability)"
 	) &
 }

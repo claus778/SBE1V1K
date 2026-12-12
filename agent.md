@@ -132,6 +132,8 @@ cd /root/SBE1V1K.main
    - 保持 `sbe-sysctrl` 为 `START=99`，且 `sbe-cpufreq` 保留对 `sbe-sysctrl` 的让位逻辑。
 7. **不要在缺少宿主机工具链（如 `gawk`/`gcc`）的受限容器内运行 `./scripts/feeds update -i -a`**：
    - 缺少 `gawk` 会损坏 `tmp/.packageinfo`。
+8. **不要开启 `sfe_fast_xmit_enable=1`**：
+   - `sbe-mesh-accel` 必须始终保持 `/proc/sys/net/ecm/sfe_fast_xmit_enable=0`（无论是 AP 还是 802.11s Mesh）。在 SBE1V1K 的 `ath12k` MLD 无线接口上开启 `sfe_fast_xmit=1` 会导致有线正常、Wi-Fi 间歇性断流与网页无法加载。
 
 ---
 
