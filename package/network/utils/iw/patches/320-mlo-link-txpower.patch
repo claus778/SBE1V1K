@@ -1,0 +1,65 @@
+From: SBE1V1K-OpenWrt
+Subject: iw: support MLO link ID (-l) in set txpower and fix link ID / txpower display
+
+1. QSDK cfg80211 requires NL80211_ATTR_MLO_LINK_ID (u8) in NL80211_CMD_SET_WIPHY
+   when setting TX power on an MLO interface (valid_links != 0). Add optional
+   `-l <link_id>` parsing to handle_txpower() so `iw dev <dev> set txpower -l <id>
+   <auto|fixed|limit> [<mBm>]` works on Wi-Fi 7 (EHT) interfaces.
+2. Fix NL80211_ATTR_MLO_LINK_ID read in print_iface_handler() from nla_get_u32()
+   to nla_get_u8() (the attribute is NLA_U8 in kernel) and print per-link txpower
+   when NL80211_ATTR_WIPHY_TX_POWER_LEVEL is reported inside MLO_LINKS.
+
+---
+--- a/phy.c
++++ b/phy.c
+@@ -702,6 +702,18 @@ static int handle_txpower(struct nl80211
+ 	enum nl80211_tx_power_setting type;
+ 	int mbm;
+ 
++	if (argc >= 2 && !strcmp(argv[0], "-l")) {
++		char *endptr;
++		unsigned long link_id = strtoul(argv[1], &endptr, 10);
++		if (*endptr || link_id > 15) {
++			printf("Invalid link ID: %s\n", argv[1]);
++			return 2;
++		}
++		NLA_PUT_U8(msg, NL80211_ATTR_MLO_LINK_ID, link_id);
++		argc -= 2;
++		argv += 2;
++	}
++
+ 	/* get the required args */
+ 	if (argc != 1 && argc != 2)
+ 		return 1;
+@@ -741,7 +753,7 @@ static int handle_txpower(struct nl80211
+ COMMAND(set, txpower, "<auto|fixed|limit> [<tx power in mBm>]",
+ 	NL80211_CMD_SET_WIPHY, 0, CIB_PHY, handle_txpower,
+ 	"Specify transmit power level and setting type.");
+-COMMAND(set, txpower, "<auto|fixed|limit> [<tx power in mBm>]",
++COMMAND(set, txpower, "[-l <link_id>] <auto|fixed|limit> [<tx power in mBm>]",
+ 	NL80211_CMD_SET_WIPHY, 0, CIB_NETDEV, handle_txpower,
+ 	"Specify transmit power level and setting type.");
+ 
+--- a/interface.c
++++ b/interface.c
+@@ -525,7 +525,7 @@ static int print_iface_handler(struct nl
+ 			nla_parse_nested(tb, NL80211_ATTR_MAX, link, NULL);
+ 			printf("%s\t - link", indent);
+ 			if (tb[NL80211_ATTR_MLO_LINK_ID])
+-				printf(" ID %2d", nla_get_u32(tb[NL80211_ATTR_MLO_LINK_ID]));
++				printf(" ID %2u", nla_get_u8(tb[NL80211_ATTR_MLO_LINK_ID]));
+ 			if (tb[NL80211_ATTR_MAC]) {
+ 				char buf[20];
+ 
+@@ -536,6 +536,11 @@ static int print_iface_handler(struct nl
+ 				printf("\n%s\t   ", indent);
+ 				print_channel(tb);
+ 			}
++			if (tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]) {
++				int32_t txp = nla_get_u32(tb[NL80211_ATTR_WIPHY_TX_POWER_LEVEL]);
++				printf("\n%s\t   txpower %d.%.2d dBm",
++				       indent, txp / 100, txp % 100);
++			}
+ 			printf("\n");
+ 		}
+ 	}

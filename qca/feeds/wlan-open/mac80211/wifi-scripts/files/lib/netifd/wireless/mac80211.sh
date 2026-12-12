@@ -2673,34 +2673,58 @@ mac80211_reclaim_all_vif_macs() {
 }
 
 get_link_id() {
-	local target_mac_addr=$1
+	local target_mac_addr=$(echo "$1" | tr 'A-F' 'a-f')
 	local target_ifname=$2
-	local link_ids
-	local link_mac
+	local info link_id
 
-	if [ -z "$target_mac_addr" ]; then
-		echo ""
-		return
-	fi
+	[ -n "$target_ifname" ] || { echo ""; return; }
+	info=$(iw dev "$target_ifname" info 2>/dev/null)
+	[ -n "$info" ] || { echo ""; return; }
 
-	if [ -z "$target_ifname" ]; then
-		echo ""
-		return
-	fi
+	# Match OpenWrt iw 6.9 format: " - link ID  0 link addr xx:xx:xx:xx:xx:xx"
+	# and QSDK iw format: "link 0:" followed by "addr xx:xx:xx:xx:xx:xx"
+	link_id=$(printf '%s\n' "$info" | awk -v mac="$target_mac_addr" '
+		{
+			line = tolower($0)
+			if (line ~ /- link id[[:space:]]+[0-9]+/) {
+				id = line
+				sub(/^.*- link id[[:space:]]+/, "", id)
+				sub(/[^0-9].*$/, "", id)
+				if (id != "") {
+					count++
+					last_id = id
+					if (mac != "" && index(line, "link addr " mac) > 0) {
+						print id
+						found = 1
+						exit
+					}
+				}
+			} else if (line ~ /^[[:space:]]*link[[:space:]]+[0-9]+:/) {
+				cur = line
+				sub(/^[[:space:]]*link[[:space:]]+/, "", cur)
+				sub(/:.*$/, "", cur)
+				if (cur != "") {
+					count++
+					last_id = cur
+				}
+			} else if (cur != "" && line ~ /^[[:space:]]*addr[[:space:]]+/) {
+				a = line
+				sub(/^[[:space:]]*addr[[:space:]]+/, "", a)
+				sub(/[[:space:]].*$/, "", a)
+				if (mac != "" && a == mac) {
+					print cur
+					found = 1
+					exit
+				}
+			}
+		}
+		END {
+			if (!found && count == 1 && last_id != "")
+				print last_id
+		}
+	')
 
-	link_ids=$(iw dev $target_ifname info | grep link | cut -d':' -f 1 2> /dev/null  | cut -d ' ' -f 2)
-	if [ -n "$link_ids" ]; then
-		for i in $link_ids
-		do
-			link_mac=$(iw dev $target_ifname info | grep -A 2 "link $i:" | grep "addr" | awk '{print $2}')
-			if [ "$link_mac" == "$target_mac_addr" ]; then
-				echo "$i"
-				return
-			fi
-		done
-	fi
-
-	echo ""
+	echo "$link_id"
 }
 
 mac80211_set_vif_txpower() {
@@ -2727,15 +2751,17 @@ mac80211_set_vif_txpower() {
 
 	if [ -n "$vif_txpower" ]; then
 		if [ -n "$link_id" ]; then
-			iw dev "$ifname" set txpower -l "$link_id" fixed "${vif_txpower%%.*}00"
+			iw dev "$ifname" set txpower -l "$link_id" fixed "${vif_txpower%%.*}00" 2>/dev/null || \
+				iw dev "$ifname" set txpower fixed "${vif_txpower%%.*}00" 2>/dev/null || true
 		else
-			iw dev "$ifname" set txpower fixed "${vif_txpower%%.*}00"
+			iw dev "$ifname" set txpower fixed "${vif_txpower%%.*}00" 2>/dev/null || true
 		fi
 	else
 		if [ -n "$link_id" ]; then
-			iw dev "$ifname" set txpower -l "$link_id" auto
+			iw dev "$ifname" set txpower -l "$link_id" auto 2>/dev/null || \
+				iw dev "$ifname" set txpower auto 2>/dev/null || true
 		else
-			iw dev "$ifname" set txpower auto
+			iw dev "$ifname" set txpower auto 2>/dev/null || true
 		fi
 	fi
 
