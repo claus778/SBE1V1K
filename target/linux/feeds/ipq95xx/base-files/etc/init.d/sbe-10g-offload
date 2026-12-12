@@ -17,9 +17,9 @@ EXTRA_HELP="	recheck	Re-enable GSO on LAN ports where boot turned it off"
 apply() {
     local dev
     if command -v tc >/dev/null 2>&1; then
-        # Ensure PPE ports start with noqueue even if probed before hotplug.
-        for dev in eth0 eth1 eth2 eth3; do
-            [ -e "/sys/class/net/$dev" ] && tc qdisc replace dev "$dev" root noqueue 2>/dev/null || true
+        # Ensure PPE ports, VLAN sub-interfaces, and PPPoE start with noqueue.
+        for dev in /sys/class/net/eth[0-9] /sys/class/net/eth[0-9].* /sys/class/net/pppoe-*; do
+            [ -e "$dev" ] && tc qdisc replace dev "${dev##*/}" root noqueue 2>/dev/null || true
         done
     fi
     command -v ethtool >/dev/null 2>&1 || return 0

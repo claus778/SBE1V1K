@@ -67,9 +67,54 @@ configure_irq_affinity() {
         echo "Configured the IRQ affinity for Alder DS mode in $board"
 }
 
+spread_irqs_3core() {
+	local mask=2
+	for i in $1; do
+		echo "$mask" > "/proc/irq/$i/smp_affinity"
+		case "$mask" in
+			2) mask=4 ;;
+			4) mask=8 ;;
+			*) mask=2 ;;
+		esac
+	done
+}
+
+configure_irq_affinity_sbe1v1k() {
+	local board=$(cat /tmp/sysinfo/board_name 2>/dev/null)
+	local ppeds_nodes=$(grep -c edma_ppeds_rxfill_ /proc/interrupts 2>/dev/null)
+	if [ "${ppeds_nodes:-0}" -eq 0 ]; then
+		echo " No PPEDS interrupts present"
+		echo "  Board Name: $board"
+		return
+	fi
+
+	local radio_0=$(grep "ppe.*_0" /proc/interrupts | grep -v -E "reo|tcl|rxdesc" | cut -d ':' -f 1 | tr -d ' ')
+	local radio_1=$(grep "ppe.*_1" /proc/interrupts | grep -v -E "reo|tcl|rxdesc" | cut -d ':' -f 1 | tr -d ' ')
+	local radio_2=$(grep "ppe.*_2" /proc/interrupts | grep -v -E "reo|tcl|rxdesc" | cut -d ':' -f 1 | tr -d ' ')
+	local radio_3=$(grep "ppe.*_3" /proc/interrupts | grep -v -E "reo|tcl|rxdesc" | cut -d ':' -f 1 | tr -d ' ')
+	local radio_reo_idx=$(grep "ppe.*" /proc/interrupts | grep "reo" | cut -d ':' -f 1 | tr -d ' ')
+	local radio_tcl_idx=$(grep "ppe.*" /proc/interrupts | grep "tcl" | cut -d ':' -f 1 | tr -d ' ')
+	local radio_rxdesc_idx=$(grep "ppe.*" /proc/interrupts | grep "rxdesc" | cut -d ':' -f 1 | tr -d ' ')
+
+	# Spread 3x QCN9224 radios (2.4G/5G/6G) across CPU1/CPU2/CPU3; leave CPU0 for control/EDMA ring0.
+	for i in $radio_0; do echo 2 > "/proc/irq/$i/smp_affinity"; done
+	for i in $radio_1; do echo 4 > "/proc/irq/$i/smp_affinity"; done
+	for i in $radio_2; do echo 8 > "/proc/irq/$i/smp_affinity"; done
+	for i in $radio_3; do echo 2 > "/proc/irq/$i/smp_affinity"; done
+
+	spread_irqs_3core "$radio_reo_idx"
+	spread_irqs_3core "$radio_tcl_idx"
+	spread_irqs_3core "$radio_rxdesc_idx"
+
+	echo "Configured 3-core balanced PPE-DS IRQ affinity for $board"
+}
+
 start() {
 	board=$(cat /tmp/sysinfo/board_name)
 	case $board in
+		*'sbe1v1k'*)
+		configure_irq_affinity_sbe1v1k
+		;;
 		*'ap-al02-c20'*)
 		configure_irq_affinity 2 2 1 4
 		;;

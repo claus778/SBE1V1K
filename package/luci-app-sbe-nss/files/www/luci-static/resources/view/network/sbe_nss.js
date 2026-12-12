@@ -30,6 +30,12 @@ var callNssReloadSysctl = rpc.declare({
 	method: 'reload_sysctl'
 });
 
+var callNssSetTcpCc = rpc.declare({
+	object: 'luci.sbe_nss',
+	method: 'set_tcp_cc',
+	params: [ 'algo' ]
+});
+
 function num(v) {
 	return (v != null) ? String(v) : '-';
 }
@@ -67,7 +73,7 @@ function progressBar(value, max) {
 	}, E('div', { 'style': 'width:%.2f%%'.format(pc) }));
 }
 
-function renderSummary(st) {
+function renderSummary(st, onSwitchCc) {
 	var ecm = st.ecm || {};
 	var ppe = st.ppe || {};
 	var sfe = st.sfe || {};
@@ -118,22 +124,50 @@ function renderSummary(st) {
 			: E('span', {}, [ warnBadge('已关闭'), '  Mesh 兼容模式（由 sbe-mesh-accel 控制）' ]));
 
 	var ccOk = (sc.tcp_cc === 'cubic');
+	var availCc = Array.isArray(sc.available_tcp_cc) ? sc.available_tcp_cc : [];
+	var hasBbr = (availCc.indexOf('bbr') >= 0);
+	var ccButtons = [];
+	if (onSwitchCc) {
+		ccButtons.push(E('button', {
+			'class': 'btn cbi-button ' + (sc.tcp_cc === 'cubic' ? 'cbi-button-apply' : 'cbi-button-neutral'),
+			'style': 'margin-left:10px;padding:2px 10px',
+			'disabled': (sc.tcp_cc === 'cubic') ? 'disabled' : null,
+			'click': ui.createHandlerFn(null, function() { return onSwitchCc('cubic'); })
+		}, '切换为 CUBIC'));
+		ccButtons.push(E('button', {
+			'class': 'btn cbi-button ' + (sc.tcp_cc === 'bbr' ? 'cbi-button-apply' : 'cbi-button-action'),
+			'style': 'margin-left:6px;padding:2px 10px',
+			'disabled': (sc.tcp_cc === 'bbr') ? 'disabled' : null,
+			'click': ui.createHandlerFn(null, function() { return onSwitchCc('bbr'); })
+		}, hasBbr ? '切换为 BBR' : '切换为 BBR（需 kmod-tcp-bbr）'));
+	}
 	var ccNode = sc.tcp_cc
-		? E('span', {}, [
-			ccOk ? badge(sc.tcp_cc, true) : warnBadge(sc.tcp_cc),
-			ccOk ? '  推荐（避免全局 BBR 导致 Wi-Fi 终结吞吐下降）' : '  非默认 CUBIC（全局 BBR 可能导致路由器本机 Wi-Fi TCP 降速）'
+		? E('div', {}, [
+			E('div', {}, [
+				ccOk ? badge(sc.tcp_cc, true) : warnBadge(sc.tcp_cc)
+			].concat(ccButtons)),
+			E('div', { 'style': 'margin-top:4px;font-size:12px;opacity:.82' },
+				(ccOk
+					? '当前为默认 CUBIC（推荐：本机终结的 Wi-Fi 7 TCP/代理/共享吞吐最高；已持久化生效）'
+					: '当前为 ' + sc.tcp_cc + '（高丢包/高延迟外网长连接表现更好，但本机终结 Wi-Fi 7 吞吐可能低于 CUBIC；已持久化到 /etc/sysctl.conf）') +
+				(availCc.length ? ' ｜ 可用算法：' + availCc.join(', ') : ''))
 		])
 		: '-';
 
 	var bufOk = (sc.rmem_max >= 16777216 && sc.wmem_max >= 16777216);
 	var bufNode = E('span', {}, [
 		bufOk ? badge('16 MB 已生效', true) : warnBadge('低于 16 MB'),
-		'  rmem_max: %s ｜ wmem_max: %s ｜ backlog: %s'.format(
-			fmtBytes(sc.rmem_max), fmtBytes(sc.wmem_max), num(sc.netdev_max_backlog))
+		'  max: %s / %s ｜ default: %s / %s ｜ backlog: %s ｜ idle慢启动: %s'.format(
+			fmtBytes(sc.rmem_max), fmtBytes(sc.wmem_max),
+			fmtBytes(sc.rmem_default), fmtBytes(sc.wmem_default),
+			num(sc.netdev_max_backlog),
+			sc.tcp_slow_start_after_idle === 0 ? '已关闭' : num(sc.tcp_slow_start_after_idle))
 	]);
 
 	var skbNode = (skb.max_skbs != null || skb.max_spare_skbs != null)
-		? '主池 %s / 备用池 %s'.format(num(skb.max_skbs), num(skb.max_spare_skbs))
+		? '主池 %s / 备用池 %s%s'.format(
+			num(skb.max_skbs), num(skb.max_spare_skbs),
+			sc.edma_rps_cores != null ? ' ｜ EDMA RPS 核数：%d 核'.format(sc.edma_rps_cores) : '')
 		: '-';
 
 	var ctNode = (ct.count != null && ct.max != null)
@@ -249,20 +283,31 @@ return view.extend({
 	},
 
 	render: function(st) {
-		var summaryBox = E('div', {}, renderSummary(st || {}));
+		var summaryBox = E('div', {});
 		var counterBox = E('div', {}, renderCounters(st || {}));
 		var portsBox = E('div', {}, renderPorts(st || {}));
 		var detailBox = E('div', { 'style': 'display:none;margin-top:12px' });
 
+		function handleSwitchCc(algo) {
+			return callNssSetTcpCc(algo).then(function(res) {
+				if (res && res.ok)
+					ui.addNotification(null, E('p', 'TCP 拥塞控制算法已切换为 ' + (res.tcp_cc || algo) + '（已持久化保存）。'), 'info');
+				else
+					ui.addNotification(null, E('p', '切换失败：' + ((res && res.error) || '未知错误')), 'warning');
+				return refreshNow();
+			});
+		}
+
 		function refreshNow() {
 			return L.resolveDefault(callNssStatus(), {}).then(function(res) {
 				var d = res || {};
-				dom.content(summaryBox, renderSummary(d));
+				dom.content(summaryBox, renderSummary(d, handleSwitchCc));
 				dom.content(counterBox, renderCounters(d));
 				dom.content(portsBox, renderPorts(d));
 			});
 		}
 
+		dom.content(summaryBox, renderSummary(st || {}, handleSwitchCc));
 		poll.add(refreshNow, 3);
 
 		var btnRefresh = E('button', {

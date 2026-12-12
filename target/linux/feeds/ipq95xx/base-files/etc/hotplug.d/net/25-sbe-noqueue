@@ -7,7 +7,7 @@
 # Checked on the unit 2026-11-13: PPE accelerated count 0 -> >0.
 [ "$ACTION" = add ] || exit 0
 case "$DEVICENAME" in
-	eth[0-9]|pppoe-*) ;;
+	eth[0-9]|eth[0-9].*|pppoe-*) ;;
 	*) exit 0 ;;
 esac
 tc qdisc replace dev "$DEVICENAME" root noqueue 2>/dev/null

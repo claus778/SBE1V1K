@@ -1,14 +1,33 @@
 #!/bin/sh
-# SBE1V1K: clean up stale sysctl overlay leftovers after keep-settings upgrade.
-# Earlier images wrote nf_conntrack_max=26624 or 65536 into
-# /etc/sysctl.d/qca-nss-ecm.conf, which qca-nss-ecm.init mutates in-place in
-# overlay and sysupgrade -c may carry over.
+# SBE1V1K: migrate stale sysctl / skb_recycler / dnsmasq defaults after
+# keep-settings upgrades and fresh boots without clobbering user customizations.
+
+# 1. Fix stale overlay qca-nss-ecm.conf carrying old nf_conntrack_max=26624/65536
 if [ -f /etc/sysctl.d/qca-nss-ecm.conf ]; then
 	sed -i -E 's/^net\.netfilter\.nf_conntrack_max=(26624|65536)$/net.netfilter.nf_conntrack_max=131072/' \
 		/etc/sysctl.d/qca-nss-ecm.conf 2>/dev/null || true
 fi
 
-# Remove superseded 90-sbe-10g.conf if carried over in overlay.
+# 2. Remove superseded 90-sbe-10g.conf if carried over in overlay
 [ -f /etc/sysctl.d/90-sbe-10g.conf ] && rm -f /etc/sysctl.d/90-sbe-10g.conf
+
+# 3. Upgrade old SKB recycler default (1024/256) to 4096/1024 on 2 GB RAM devices
+memtotal=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+if [ "${memtotal:-0}" -ge 1048576 ] 2>/dev/null; then
+	cur_skbs=$(uci -q get skb_recycler.@skb[0].max_skbs)
+	cur_spare=$(uci -q get skb_recycler.@skb[0].max_spare_skbs)
+	if [ "$cur_skbs" = "1024" ] && [ "$cur_spare" = "256" ]; then
+		uci -q set skb_recycler.@skb[0].max_skbs='4096'
+		uci -q set skb_recycler.@skb[0].max_spare_skbs='1024'
+		uci commit skb_recycler
+	fi
+fi
+
+# 4. Expand dnsmasq cachesize from tiny default (1000/150) to 10000 on 2 GB RAM
+cur_cache=$(uci -q get dhcp.@dnsmasq[0].cachesize)
+if [ -z "$cur_cache" ] || [ "$cur_cache" = "1000" ] || [ "$cur_cache" = "150" ]; then
+	uci -q set dhcp.@dnsmasq[0].cachesize='10000'
+	uci commit dhcp
+fi
 
 exit 0
