@@ -38,7 +38,7 @@
 - `target/linux/feeds/ipq95xx/config-6.6`：启用 `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y` 与 `CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y`（`-O2` 性能优先编译），显式设置 `# CONFIG_UCLAMP_TASK is not set` 避免 `syncconfig` 非交互阻塞，并关闭内核 DWARF 调试符号（`CONFIG_DEBUG_INFO_NONE=y`）加快内核编译。
 - `qca/feeds/nss/clients/qca-nss-ecm/Makefile`：将大内存（2 GB）设备的 `net.netfilter.nf_conntrack_max` 默认上限提升至 `131072`。
 - `qca/feeds/wlan-open/mac80211/files/lib/smp_affinity_settings.sh`：将 `askey,sbe1v1k` / `orangeyoo,sbe1v1k` / `sbe1v1k` 加入 `ap-al02-c4`（PCIe 1/2/3 三颗 QCN9224/9274）四核中断绑核分支，并修复 `enable_affinity_ds()` 兼容 `ppe_ds_enable` 返回 `Y` 或 `1`，彻底打散 Wi-Fi 7 与 PPE-DS 中断到 CPU0~3。
-- `qca/feeds/nss/base/qca-nss-dp/files/qca-nss-dp.init`、`02_skb_recycler`、`90-sbe-10g.conf`、`sbe-10g-offload`、`sbe-mesh-accel`：EDMA RPS 4 核全开；2 GB 内存机型 SKB 回收池扩容至 `4096/1024`；增加 10G NAPI/backlog 队列与 TFO 调优；启动时对 `eth0~3` 兜底 `noqueue` 确保 PPE 生效；`sfe_fast_xmit` 仅在配置 802.11s Mesh 时关闭，单路由模式保持开启。
+- `qca/feeds/nss/base/qca-nss-dp/files/qca-nss-dp.init`、`02_skb_recycler`、`zz-99-sbe-10g.conf`、`99-sbe-sysctl-migrate`、`sbe-10g-offload`、`sbe-mesh-accel`：EDMA RPS 4 核全开；2 GB 内存机型 SKB 回收池扩容至 `4096/1024`；`zz-99-sbe-10g.conf` 排在 `hostapd.conf`/`qca-nss-ecm.conf` 之后确保 16 MB Socket 缓冲区、10G NAPI/backlog/TFO 与 `nf_conntrack_max=131072` 不被覆盖，`99-sbe-sysctl-migrate` 清理保留配置升级残留的旧 `conntrack_max`；启动时对 `eth0~3` 兜底 `noqueue` 确保 PPE 生效；`sfe_fast_xmit` 仅在配置 802.11s Mesh 时关闭，单路由模式保持开启。
 - `qca/`：引入 QSDK 14 NSS/PPE/SFE/ECM/SSDK、Wi-Fi 7 (`ath12k` PPE-DS + QCA `hostapd`/`wifi-scripts`) 以及 `qca/src/u-boot-2025`（供 `sysupgrade-helper` 使用）。
 - `package/firmware/orangeyoo-sbe1v1k-firmware-qcn9224` & `orangeyoo-sbe1v1k-bdf`：QCN9224 无线固件与 BDF 校准数据。
 - `package/kernel/nat46/`：升级至 `2025-11-04` 并补齐 QSDK MAP-T API 与 staging 头文件，满足 `qca-nss-ppe` 依赖。
@@ -65,12 +65,13 @@
 - `package/network/utils/iwinfo/patches/130-add-qcn9224-device-id.patch`：在 `devices.txt` 注册 `0x17cb:0x1109` → `Qualcomm QCN9224/9274`，替换默认的 `Generic MAC80211`。
 - `qca/feeds/wlan-open/mac80211/wifi-scripts/files/lib/netifd/wireless/mac80211.sh`：修复 2.4 GHz `EHT40` / `HE40` 下 `channel=auto` 写入非法 `vht_oper_centr_freq_seg0_idx=-2` 以及部分信道中心频点错位导致无法协商 40 MHz 的问题。
 
-### 3.5 原生性能、温控与高通硬件加速监控插件（`package/luci-app-sbe-sysctrl/`）
-- 纯 OpenWrt 24.10 LuCI JS + `rpcd-ucode` 实现（无 Lua 依赖），菜单位于 **系统 → CPU 调频与风扇控制**，并在 **状态 → 概览** 挂载实时状态卡片（`15_sbe_sysctrl.js`）。
-- 支持 CPU 调频策略切换（默认 `schedutil`，支持 `ondemand`/`performance`/`conservative`/`powersave`/`userspace`，内置自动回退与 OEM `ondemand` 参数）、最小/最大频率限幅、升频阈值配置。
-- 支持 PWM 风扇三模式：出厂自动 4 档（40/50/65/80 °C）、自定义 4 档温控曲线（写入 `top-glue-thermal` trip points）、手动 PWM 占空比（配 `sbe-fan-guard` 守护进程：≥85 °C 强制满速 255，≤75 °C 自动恢复）。
-- 实时读取并展示 **高通 PPE IPv4/IPv6 硬件加速连接数（TCP/UDP）、SFE 加速数、Wi-Fi 7 PPE-DS 直通节点数与 Conntrack 实时连接数**，取代无实际作用且易误触的 `luci-app-turboacc`。
-- 解决了开机冲突：`sbe-sysctrl` 使用 `START=99`，同时 `target/linux/feeds/ipq95xx/base-files/etc/init.d/sbe-cpufreq` 检测到 `sbe-sysctrl` 启用时自动让位。
+### 3.5 原生性能、温控与高通硬件加速监控插件（`package/luci-app-sbe-sysctrl/` & `package/luci-app-sbe-nss/`）
+- `package/luci-app-sbe-sysctrl/`：纯 OpenWrt 24.10 LuCI JS + `rpcd-ucode` 实现（无 Lua 依赖），菜单位于 **系统 → CPU 调频与风扇**，并在 **状态 → 概览** 挂载实时状态卡片（`15_sbe_sysctrl.js`）。
+  - 支持 CPU 调频策略切换（默认 `schedutil`，支持 `ondemand`/`performance`/`conservative`/`powersave`/`userspace`，内置自动回退与 OEM `ondemand` 参数）、最小/最大频率限幅、升频阈值配置。
+  - 支持 PWM 风扇三模式：出厂自动 4 档（40/50/65/80 °C）、自定义 4 档温控曲线（写入 `top-glue-thermal` trip points）、手动 PWM 占空比（配 `sbe-fan-guard` 守护进程：≥85 °C 强制满速 255，≤75 °C 自动恢复）。
+  - 解决了开机冲突：`sbe-sysctrl` 使用 `START=99`，同时 `target/linux/feeds/ipq95xx/base-files/etc/init.d/sbe-cpufreq` 检测到 `sbe-sysctrl` 启用时自动让位。
+- `package/luci-app-sbe-nss/`：独立的高通 NSS/PPE 硬件加速监控与维护插件（纯 LuCI JS + `rpcd-ucode`），菜单位于 **网络 → 高通 NSS 加速**（`admin/network/sbe_nss`），并在 **状态 → 概览** 挂载卡片（`16_sbe_nss.js`）。
+  - 实时展示 ECM 引擎状态、PPE IPv4/IPv6（总/TCP/UDP/非端口/队列）、SFE IPv4/IPv6、Wi-Fi 7 PPE-DS 直通节点、Conntrack 使用率、fw4 flowtable 冲突检测、TCP CUBIC / 16 MB 缓冲区 / SKB 回收池与 `eth0~eth3` 链路及 `noqueue` 队列状态，提供清空加速表 (`defunct_all`)、重启 ECM、重载 `sysctl` 与按需查看 PPE-DS/异常统计诊断功能。
 
 ### 3.6 固件配置精简与优化（`configs/sbe1v1k.config` & `profiles/qsdk.mk`）
 - 发行版信息：`OpenWrt 24.10.8`（`CONFIG_VERSIONOPT=y`, `CONFIG_VERSION_FILENAMES=y`）。

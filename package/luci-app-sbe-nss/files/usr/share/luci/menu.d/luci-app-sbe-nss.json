@@ -1,0 +1,13 @@
+{
+	"admin/network/sbe_nss": {
+		"title": "高通 NSS 加速",
+		"order": 65,
+		"action": {
+			"type": "view",
+			"path": "network/sbe_nss"
+		},
+		"depends": {
+			"acl": [ "luci-app-sbe-nss" ]
+		}
+	}
+}

@@ -1,0 +1,214 @@
+'use strict';
+
+import { access, popen, readfile, writefile } from 'fs';
+import { cursor } from 'uci';
+
+function read_str(path) {
+	const s = readfile(path);
+	return s != null ? trim(s) : null;
+}
+
+function read_int(path) {
+	const s = read_str(path);
+	if (s == null || !match(s, /^-?[0-9]+$/))
+		return null;
+	return +s;
+}
+
+function read_int_any(a, b) {
+	const v = read_int(a);
+	return v != null ? v : read_int(b);
+}
+
+function get_qdisc_map() {
+	const map = {};
+	const fd = popen('tc qdisc show 2>/dev/null');
+	if (!fd)
+		return map;
+	const out = fd.read('all');
+	fd.close();
+	if (!out)
+		return map;
+	for (let line in split(out, /\n/)) {
+		const m = match(line, /^qdisc\s+(\S+)\s+\S+\s+dev\s+(\S+)\s+root\b/);
+		if (m)
+			map[m[2]] = m[1];
+	}
+	return map;
+}
+
+function get_ports_status() {
+	const qdiscs = get_qdisc_map();
+	const defs = [
+		{ name: 'eth0', label: '10G LAN' },
+		{ name: 'eth1', label: '2.5G WAN' },
+		{ name: 'eth2', label: '1G LAN 1' },
+		{ name: 'eth3', label: '1G LAN 2' }
+	];
+	const ports = [];
+	for (let d in defs) {
+		const base = `/sys/class/net/${d.name}`;
+		if (!access(base))
+			continue;
+		const speed = read_int(`${base}/speed`);
+		push(ports, {
+			name: d.name,
+			label: d.label,
+			operstate: read_str(`${base}/operstate`) || 'unknown',
+			speed: (speed != null && speed > 0) ? speed : null,
+			mtu: read_int(`${base}/mtu`),
+			qdisc: qdiscs[d.name] || null
+		});
+	}
+	return ports;
+}
+
+function get_fw4_flow_status() {
+	let sw = false;
+	let hw = false;
+	try {
+		const uci = cursor();
+		uci.foreach('firewall', 'defaults', (s) => {
+			if (s.flow_offloading == '1')
+				sw = true;
+			if (s.flow_offloading_hw == '1')
+				hw = true;
+		});
+	} catch (e) {}
+	return { sw_flow: sw, hw_flow: hw };
+}
+
+function get_nss_status() {
+	const ppe_v4 = read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/accelerated_count');
+	const ppe_v6 = read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/accelerated_count');
+	const sfe_v4 = read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv4/accelerated_count');
+	const sfe_v6 = read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv6/accelerated_count');
+	const ecm_loaded = (ppe_v4 != null || ppe_v6 != null || sfe_v4 != null || access('/sys/module/ecm'));
+
+	const ds_param = read_str('/sys/module/ath12k/parameters/ppe_ds_enable');
+	const ppe_ds_enabled = (ds_param == 'Y' || ds_param == '1');
+	let ppe_ds_nodes = null;
+	const ds_info = readfile('/sys/kernel/debug/qca-nss-ppe/ppe_ds/ppe_ds_node_info');
+	if (ds_info != null) {
+		ppe_ds_nodes = 0;
+		for (let line in split(ds_info, /\n/)) {
+			const m = match(line, /Node_Enqueue_VP:\s*(-?[0-9]+)/);
+			if (m && +m[1] > 0)
+				ppe_ds_nodes++;
+		}
+	}
+
+	const ecm_conns = read_int('/sys/kernel/debug/ecm/ecm_db/connection_count_simple');
+	const ecm_conns_fallback = read_int('/sys/kernel/debug/ecm/ecm_db/connection_count');
+	const fw4 = get_fw4_flow_status();
+
+	return {
+		ecm: {
+			loaded: !!ecm_loaded,
+			ipv4_stopped: read_int_any('/sys/kernel/debug/ecm/front_end_ipv4_stop', '/proc/sys/net/ecm/front_end_ipv4_stop'),
+			ipv6_stopped: read_int_any('/sys/kernel/debug/ecm/front_end_ipv6_stop', '/proc/sys/net/ecm/front_end_ipv6_stop'),
+			conns: ecm_conns != null ? ecm_conns : ecm_conns_fallback,
+			ifaces: read_int('/sys/kernel/debug/ecm/ecm_db/iface_count'),
+			nodes: read_int('/sys/kernel/debug/ecm/ecm_db/node_count'),
+			sfe_fast_xmit: read_int('/proc/sys/net/ecm/sfe_fast_xmit_enable')
+		},
+		ppe: {
+			v4_total: ppe_v4,
+			v4_tcp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/tcp_accelerated_count'),
+			v4_udp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/udp_accelerated_count'),
+			v4_non_ported: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/non_ported_accelerated_count'),
+			v4_pending_accel: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/pending_accel_count'),
+			v4_pending_decel: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv4/pending_decel_count'),
+			v6_total: ppe_v6,
+			v6_tcp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/tcp_accelerated_count'),
+			v6_udp: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/udp_accelerated_count'),
+			v6_non_ported: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/non_ported_accelerated_count'),
+			v6_pending_accel: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/pending_accel_count'),
+			v6_pending_decel: read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/pending_decel_count')
+		},
+		sfe: {
+			v4_total: sfe_v4,
+			v4_tcp: read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv4/tcp_accelerated_count'),
+			v4_udp: read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv4/udp_accelerated_count'),
+			v6_total: sfe_v6,
+			v6_tcp: read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv6/tcp_accelerated_count'),
+			v6_udp: read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv6/udp_accelerated_count')
+		},
+		ppe_ds: {
+			enabled: ppe_ds_enabled,
+			nodes: ppe_ds_nodes
+		},
+		conntrack: {
+			count: read_int('/proc/sys/net/netfilter/nf_conntrack_count'),
+			max: read_int('/proc/sys/net/netfilter/nf_conntrack_max')
+		},
+		skb_recycler: {
+			max_skbs: read_int('/proc/net/skb_recycler/max_skbs'),
+			max_spare_skbs: read_int('/proc/net/skb_recycler/max_spare_skbs')
+		},
+		sysctl: {
+			tcp_cc: read_str('/proc/sys/net/ipv4/tcp_congestion_control'),
+			rmem_max: read_int('/proc/sys/net/core/rmem_max'),
+			wmem_max: read_int('/proc/sys/net/core/wmem_max'),
+			netdev_max_backlog: read_int('/proc/sys/net/core/netdev_max_backlog'),
+			fw4_sw_flow: fw4.sw_flow,
+			fw4_hw_flow: fw4.hw_flow
+		},
+		ports: get_ports_status()
+	};
+}
+
+const methods = {
+	status: {
+		call: function() {
+			return get_nss_status();
+		}
+	},
+	details: {
+		call: function() {
+			return {
+				ppe_ds_node_info: read_str('/sys/kernel/debug/qca-nss-ppe/ppe_ds/ppe_ds_node_info') || '',
+				ppe_v4_exceptions: read_str('/sys/kernel/debug/ecm/ecm_ppe_ipv4/ecm_ppe_v4_exception_stats') || '',
+				ppe_v6_exceptions: read_str('/sys/kernel/debug/ecm/ecm_ppe_ipv6/ecm_ppe_v6_exception_stats') || ''
+			};
+		}
+	},
+	defunct: {
+		call: function() {
+			const paths = [
+				'/sys/kernel/debug/ecm/ecm_db/defunct_all',
+				'/proc/sys/net/ecm/ecm_db/defunct_all'
+			];
+			for (let p in paths) {
+				if (access(p)) {
+					const ok = writefile(p, '1\n') != null;
+					return { ok, path: p };
+				}
+			}
+			return { ok: false, error: 'ECM defunct_all 接口不存在（ECM 可能未加载）' };
+		}
+	},
+	restart_ecm: {
+		call: function() {
+			if (!access('/etc/init.d/qca-nss-ecm', 'x'))
+				return { ok: false, error: '/etc/init.d/qca-nss-ecm 不存在' };
+			const rc = system(['/etc/init.d/qca-nss-ecm', 'restart']);
+			return { ok: rc == 0, code: rc };
+		}
+	},
+	reload_sysctl: {
+		call: function() {
+			if (access('/etc/sysctl.d/qca-nss-ecm.conf')) {
+				system([
+					'sed', '-i', '-E',
+					's/^net\\.netfilter\\.nf_conntrack_max=(26624|65536)$/net.netfilter.nf_conntrack_max=131072/',
+					'/etc/sysctl.d/qca-nss-ecm.conf'
+				]);
+			}
+			const rc = system(['/etc/init.d/sysctl', 'restart']);
+			return { ok: rc == 0, code: rc };
+		}
+	}
+};
+
+return { 'luci.sbe_nss': methods };

@@ -1,0 +1,14 @@
+#!/bin/sh
+# SBE1V1K: clean up stale sysctl overlay leftovers after keep-settings upgrade.
+# Earlier images wrote nf_conntrack_max=26624 or 65536 into
+# /etc/sysctl.d/qca-nss-ecm.conf, which qca-nss-ecm.init mutates in-place in
+# overlay and sysupgrade -c may carry over.
+if [ -f /etc/sysctl.d/qca-nss-ecm.conf ]; then
+	sed -i -E 's/^net\.netfilter\.nf_conntrack_max=(26624|65536)$/net.netfilter.nf_conntrack_max=131072/' \
+		/etc/sysctl.d/qca-nss-ecm.conf 2>/dev/null || true
+fi
+
+# Remove superseded 90-sbe-10g.conf if carried over in overlay.
+[ -f /etc/sysctl.d/90-sbe-10g.conf ] && rm -f /etc/sysctl.d/90-sbe-10g.conf
+
+exit 0

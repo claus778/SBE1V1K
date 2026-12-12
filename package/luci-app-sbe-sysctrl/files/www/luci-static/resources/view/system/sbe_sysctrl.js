@@ -38,7 +38,6 @@ function renderStatusTable(st) {
 	var cpu = st.cpu || {};
 	var th = st.thermal || {};
 	var fan = st.fan || {};
-	var off = st.offload || {};
 
 	var pwmStr = (fan.pwm != null)
 		? '%d / 255 (%d%%)'.format(fan.pwm, Math.round(fan.pwm * 100 / 255))
@@ -50,27 +49,13 @@ function renderStatusTable(st) {
 		? '%d MHz ~ %d MHz'.format(Math.round(cpu.min_freq / 1000), Math.round(cpu.max_freq / 1000))
 		: '-';
 	var tempStr = '%s（最高传感器：%s）'.format(fmtTemp(th.fan_zone_temp), fmtTemp(th.max_temp));
-	var ppeStr = off.ecm_loaded
-		? '运行中 ｜ PPE IPv4: %d (TCP %d / UDP %d) ｜ IPv6: %d ｜ SFE: %d'.format(
-			off.ppe_v4 || 0, off.ppe_v4_tcp || 0, off.ppe_v4_udp || 0,
-			off.ppe_v6 || 0, (off.sfe_v4 || 0) + (off.sfe_v6 || 0))
-		: '未加载';
-	var dsStr = off.ppe_ds_enabled
-		? (off.ppe_ds_nodes != null ? '已启用（%d 个直通节点）'.format(off.ppe_ds_nodes) : '已启用')
-		: '未启用';
-	var ctStr = (off.conntrack_count != null && off.conntrack_max != null)
-		? '%d / %d'.format(off.conntrack_count, off.conntrack_max)
-		: '-';
 
 	var rows = [
 		[ 'CPU 当前频率', cpu.available ? fmtFreq(cpu.cur_freq) : '内核未启用 cpufreq' ],
 		[ 'CPU 调频策略 / 范围', cpu.available ? '%s ｜ %s'.format(cpu.governor || '-', rangeStr) : '-' ],
 		[ 'SoC 核心温度', tempStr ],
 		[ '风扇转速 / PWM', fan.available ? '%s RPM ｜ PWM %s'.format(fan.rpm != null ? fan.rpm : '-', pwmStr) : '未检测到 PWM 风扇' ],
-		[ '温控档位 / 模式', fan.available ? stateStr : '-' ],
-		[ '高通 PPE 硬件加速', ppeStr ],
-		[ 'Wi-Fi 7 PPE-DS 直通', dsStr ],
-		[ '连接跟踪数 (Conntrack)', ctStr ]
+		[ '温控档位 / 模式', fan.available ? stateStr : '-' ]
 	];
 
 	return E('table', { 'class': 'table' }, rows.map(function(r) {
