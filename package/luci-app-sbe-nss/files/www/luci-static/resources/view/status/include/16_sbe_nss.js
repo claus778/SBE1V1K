@@ -8,7 +8,7 @@ var callNssStatus = rpc.declare({
 });
 
 return baseclass.extend({
-	title: '高通 NSS / PPE 硬件加速',
+	title: '高通 NSS / PPE 加速',
 
 	load: function() {
 		return L.resolveDefault(callNssStatus(), {});
@@ -25,22 +25,21 @@ return baseclass.extend({
 		var ct = st.conntrack || {};
 
 		var ppeStr = ecm.loaded
-			? '运行中 ｜ PPE IPv4: %d (TCP %d / UDP %d) ｜ IPv6: %d ｜ SFE: %d'.format(
-				ppe.v4_total || 0, ppe.v4_tcp || 0, ppe.v4_udp || 0,
-				ppe.v6_total || 0, (sfe.v4_total || 0) + (sfe.v6_total || 0))
+			? 'IPv4 %d · IPv6 %d · SFE %d'.format(
+				ppe.v4_total || 0, ppe.v6_total || 0, (sfe.v4_total || 0) + (sfe.v6_total || 0))
 			: '未加载';
 		var dsStr = ds.enabled
-			? (ds.nodes != null ? '已启用（%d 个直通节点）'.format(ds.nodes) : '已启用')
+			? (ds.nodes != null ? '已启用 (%d 节点)'.format(ds.nodes) : '已启用')
 			: '未启用';
 		var ctStr = (ct.count != null && ct.max != null)
 			? '%d / %d'.format(ct.count, ct.max)
 			: '-';
 
 		var fields = [
-			'高通 PPE 加速', ppeStr,
-			'Wi-Fi 7 PPE-DS', dsStr,
-			'连接跟踪数', ctStr,
-			'详细监控与运维', E('a', { 'href': L.url('admin', 'network', 'sbe_nss') }, '进入「网络 → 高通 NSS 加速」')
+			'PPE 加速', ppeStr,
+			'PPE-DS', dsStr,
+			'Conntrack', ctStr,
+			'详情', E('a', { 'href': L.url('admin', 'network', 'sbe_nss') }, '高通 NSS 加速')
 		];
 
 		var table = E('table', { 'class': 'table' });

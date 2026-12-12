@@ -1,0 +1,54 @@
+From: SBE1V1K-OpenWrt
+Subject: iwinfo: use 32-bit bitrate in nl80211_fill_signal_cb for Wi-Fi 7 rates
+
+Wi-Fi 7 (160/320 MHz) rates exceed 3276.7 Mbit/s, overflowing int16_t in
+struct nl80211_rssi_rate and requiring NL80211_RATE_INFO_BITRATE32.
+
+---
+--- a/iwinfo_nl80211.h
++++ b/iwinfo_nl80211.h
+@@ -58,7 +58,7 @@ struct nl80211_msg_conveyor {
+ };
+ 
+ struct nl80211_rssi_rate {
+-	int16_t rate;
++	int32_t rate;
+ 	int rate_samples;
+ 	int8_t  rssi;
+ 	int rssi_samples;
+--- a/iwinfo_nl80211.c
++++ b/iwinfo_nl80211.c
+@@ -1774,6 +1774,6 @@ static int nl80211_fill_signal_cb(struct
+ {
+ 	int8_t dbm;
+-	int16_t mbit;
++	uint32_t mbit = 0;
+ 	struct nl80211_rssi_rate *rr = arg;
+ 	struct nlattr **attr = nl80211_parse(msg);
+ 	struct nlattr *sinfo[NL80211_STA_INFO_MAX + 1];
+@@ -1796,6 +1796,7 @@ static int nl80211_fill_signal_cb(struct
+ 
+ 	static const struct nla_policy rate_policy[NL80211_RATE_INFO_MAX + 1] = {
+ 		[NL80211_RATE_INFO_BITRATE]      = { .type = NLA_U16  },
++		[NL80211_RATE_INFO_BITRATE32]    = { .type = NLA_U32  },
+ 		[NL80211_RATE_INFO_MCS]          = { .type = NLA_U8   },
+ 		[NL80211_RATE_INFO_40_MHZ_WIDTH] = { .type = NLA_FLAG },
+ 		[NL80211_RATE_INFO_SHORT_GI]     = { .type = NLA_FLAG },
+@@ -1819,10 +1820,14 @@ static int nl80211_fill_signal_cb(struct
+ 				                      sinfo[NL80211_STA_INFO_TX_BITRATE],
+ 				                      rate_policy))
+ 				{
+-					if (rinfo[NL80211_RATE_INFO_BITRATE])
++					if (rinfo[NL80211_RATE_INFO_BITRATE32])
++						mbit = nla_get_u32(rinfo[NL80211_RATE_INFO_BITRATE32]);
++					else if (rinfo[NL80211_RATE_INFO_BITRATE])
++						mbit = nla_get_u16(rinfo[NL80211_RATE_INFO_BITRATE]);
++
++					if (mbit)
+ 					{
+-						mbit = nla_get_u16(rinfo[NL80211_RATE_INFO_BITRATE]);
+-						rr->rate = (rr->rate * rr->rate_samples + mbit) / (rr->rate_samples + 1);
++						rr->rate = (int32_t)(((int64_t)rr->rate * rr->rate_samples + mbit) / (rr->rate_samples + 1));
+ 						rr->rate_samples++;
+ 					}
+ 				}
