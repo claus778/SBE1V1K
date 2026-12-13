@@ -26,7 +26,7 @@
   git diff --stat openwrt-24.10..main
   ```
 - **内核版本**：QSDK 14 Linux `6.6.116`（OpenWrt 发行版本标识 `24.10.8`，非 SNAPSHOT）
-- **精简范围**：仅构建 `askey_sbe1v1k` 单机型固件（`Profile/SBE1V1K`），集成 Argon 主题、UPnP（替代不兼容的 FullCone/TurboACC）、iStore 与自研 `luci-app-sbe-sysctrl`（含 CPU 调频、PWM 风扇温控与高通 PPE/PPE-DS 实时硬件加速监控），不包含 TurboACC / PassWall / OpenClash / Samba4 / StrongSwan / PON / MACsec / 音频 / 蓝牙 / 实验室测试工具。
+- **精简范围**：仅构建 `askey_sbe1v1k` 单机型固件（`Profile/SBE1V1K`），集成 Argon 主题、UPnP（替代不兼容的 FullCone/TurboACC）、Docker（`docker` / `dockerd` / `docker-compose` / `luci-app-dockerman`）、iStore、自研 `luci-app-sbe-sysctrl`（CPU 调频与 PWM 风扇温控）及 `luci-app-sbe-nss`（高通 PPE/PPE-DS 硬件加速监控与 TCP CUBIC/BBR 切换），不包含 TurboACC / PassWall / OpenClash / Samba4 / StrongSwan / PON / MACsec / 音频 / 蓝牙 / 实验室测试工具。
 - **实测产物**：`openwrt-24.10.8-r0+29343-180b4e0d80-ipq95xx-generic-askey_sbe1v1k-squashfs-sysupgrade.bin`（约 50 MB）
 
 ---
@@ -38,7 +38,7 @@
 - `target/linux/feeds/ipq95xx/config-6.6`：启用 `CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y` 与 `CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y`（`-O2` 性能优先编译），显式设置 `# CONFIG_UCLAMP_TASK is not set` 避免 `syncconfig` 非交互阻塞，并关闭内核 DWARF 调试符号（`CONFIG_DEBUG_INFO_NONE=y`）加快内核编译。
 - `qca/feeds/nss/clients/qca-nss-ecm/Makefile`：将大内存（2 GB）设备的 `net.netfilter.nf_conntrack_max` 默认上限提升至 `131072`。
 - `qca/feeds/wlan-open/mac80211/files/lib/smp_affinity_settings.sh` & `qca/feeds/nss/clients/qca-nss-ppe-ds/files/qca-nss-ppe-ds.init`：将 `askey,sbe1v1k` / `orangeyoo,sbe1v1k` / `sbe1v1k` 加入 `ap-al02-c4`（PCIe 1/2/3 三颗 QCN9224/9274）四核中断绑核分支，修复 `enable_affinity_ds()` 兼容 `ppe_ds_enable` 返回 `Y`/`1`，并为 SBE1V1K 将 3 颗 Wi-Fi 7 射频的 PPE-DS 中断与 REO/TCL/RXDESC 均摊到 CPU1/CPU2/CPU3（CPU0 留给控制面与 EDMA ring0）。
-- `qca/feeds/nss/base/qca-nss-dp/files/qca-nss-dp.init`、`02_skb_recycler`、`zz-99-sbe-10g.conf`、`99-sbe-sysctl-migrate`、`25-sbe-noqueue`、`sbe-10g-offload`、`sbe-mesh-accel`：EDMA RPS 4 核全开；2 GB 内存机型 SKB 回收池扩容至 `4096/1024`（并在保留配置升级时自动迁移）；`zz-99-sbe-10g.conf` 排在 `hostapd.conf`/`qca-nss-ecm.conf` 之后确保 16 MB 最大 / 1 MB 默认 Socket 缓冲区（QUIC/UDP/WireGuard）、256 KB TCP 初始窗口、关闭 `tcp_slow_start_after_idle`、开启 `tcp_tw_reuse`/TFO、ARP/NDP 邻居表 4096 扩容、`nf_conntrack_max=131072` 与半关闭状态快速回收，`99-sbe-sysctl-migrate` 同时将 `dnsmasq` 缓存扩容至 `10000`；`25-sbe-noqueue` 与 `sbe-10g-offload` 覆盖 `eth0~3`、`eth*.*` VLAN 子接口与 `pppoe-*` 确保 PPE 硬件卸载生效；`sfe_fast_xmit` 仅在配置 802.11s Mesh 时关闭，单路由模式保持开启。
+- `qca/feeds/nss/base/qca-nss-dp/files/qca-nss-dp.init`、`02_skb_recycler`、`zz-99-sbe-10g.conf`、`98-sbe-opkg-sync`、`99-sbe-sysctl-migrate`、`25-sbe-noqueue`、`sbe-10g-offload`、`sbe-mesh-accel`、`platform.sh`：EDMA RPS 4 核全开；2 GB 内存机型 SKB 回收池扩容至 `4096/1024`（并在保留配置升级时自动迁移）；`zz-99-sbe-10g.conf` 排在 `hostapd.conf`/`qca-nss-ecm.conf` 之后确保 16 MB 最大 / 1 MB 默认 Socket 缓冲区（QUIC/UDP/WireGuard）、256 KB TCP 初始窗口、关闭 `tcp_slow_start_after_idle`、开启 `tcp_tw_reuse`/TFO、ARP/NDP 邻居表 4096 扩容、`nf_conntrack_max=131072` 与半关闭状态快速回收，`99-sbe-sysctl-migrate` 同时将 `dnsmasq` 缓存扩容至 `10000`；`98-sbe-opkg-sync` 配合 `platform.sh` 在保留配置升级后自动把 `/overlay/upper/usr/lib/opkg/status` 与 `/rom` 对齐，消除已移除内建包的 `.list` 缺失报错并补齐新内建包；`25-sbe-noqueue` 与 `sbe-10g-offload` 覆盖 `eth0~3`、`eth*.*` VLAN 子接口与 `pppoe-*` 确保 PPE 硬件卸载生效；`sbe-mesh-accel` 无条件关闭 `sfe_fast_xmit_enable=0` 以保障 `ath12k` Wi-Fi 7 稳定性。
 - `qca/`：引入 QSDK 14 NSS/PPE/SFE/ECM/SSDK、Wi-Fi 7 (`ath12k` PPE-DS + QCA `hostapd`/`wifi-scripts`) 以及 `qca/src/u-boot-2025`（供 `sysupgrade-helper` 使用）。
 - `package/firmware/orangeyoo-sbe1v1k-firmware-qcn9224` & `orangeyoo-sbe1v1k-bdf`：QCN9224 无线固件与 BDF 校准数据。
 - `package/kernel/nat46/`：升级至 `2025-11-04` 并补齐 QSDK MAP-T API 与 staging 头文件，满足 `qca-nss-ppe` 依赖。

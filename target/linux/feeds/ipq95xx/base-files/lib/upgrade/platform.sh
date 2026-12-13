@@ -776,6 +776,10 @@ platform_copy_config() {
 			return 0
 		fi
 		cp /tmp/sysupgrade.tgz /tmp/overlay/ || echo "Warning: copying the config archive to the overlay failed"
+		# Allow idempotent SBE migration scripts to re-run after each upgrade
+		# even though rootfs_data is preserved across keep-settings upgrades.
+		rm -f /tmp/overlay/upper/etc/uci-defaults/98-sbe-opkg-sync \
+		      /tmp/overlay/upper/etc/uci-defaults/99-sbe-sysctl-migrate
 		sync
 		umount /tmp/overlay
 		return 0

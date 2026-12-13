@@ -1,0 +1,92 @@
+#!/bin/sh
+# SBE1V1K: reconcile /overlay/upper/usr/lib/opkg/status with /rom after a
+# keep-settings sysupgrade. On SBE1V1K, rootfs_data (eMMC P28) is preserved
+# across upgrades, so an overlay opkg/status shadows /rom/usr/lib/opkg/status,
+# leaving ghost entries for removed /rom packages (causing missing *.list
+# errors like luci-app-turboacc.list) while hiding newly built-in /rom packages.
+
+ROM_STATUS="/rom/usr/lib/opkg/status"
+OVL_STATUS="/overlay/upper/usr/lib/opkg/status"
+OVL_INFO="/overlay/upper/usr/lib/opkg/info"
+VIS_INFO="/usr/lib/opkg/info"
+TMP_OVL="/tmp/.sbe-opkg-ovl.list"
+TMP_VIS="/tmp/.sbe-opkg-vis.list"
+TMP_OUT="/usr/lib/opkg/status.sbe-sync"
+
+[ -s "$ROM_STATUS" ] && [ -s "$OVL_STATUS" ] || exit 0
+
+: > "$TMP_OVL"
+if [ -d "$OVL_INFO" ]; then
+	for f in "$OVL_INFO"/*.list; do
+		[ -f "$f" ] || continue
+		f="${f##*/}"
+		printf '%s\n' "${f%.list}" >> "$TMP_OVL"
+	done
+fi
+
+: > "$TMP_VIS"
+if [ -d "$VIS_INFO" ]; then
+	for f in "$VIS_INFO"/*.list; do
+		[ -f "$f" ] || continue
+		f="${f##*/}"
+		printf '%s\n' "${f%.list}" >> "$TMP_VIS"
+	done
+fi
+
+awk -v ovlfile="$TMP_OVL" -v visfile="$TMP_VIS" '
+BEGIN {
+	while ((getline line < ovlfile) > 0) {
+		if (line != "") ovl_has_list[line] = 1
+	}
+	close(ovlfile)
+	while ((getline line < visfile) > 0) {
+		if (line != "") vis_has_list[line] = 1
+	}
+	close(visfile)
+	pass = 0
+}
+function flush_stanza(    p) {
+	if (buf == "") return
+	p = pkg
+	if (pass == 1) {
+		if ((p in vis_has_list) && !(p in ovl_has_list)) {
+			printf "%s\n", buf
+		}
+	} else if (pass == 2) {
+		if ((p in ovl_has_list) && (p in vis_has_list)) {
+			printf "%s\n", buf
+		}
+	}
+	buf = ""
+	pkg = ""
+}
+FNR == 1 {
+	if (pass > 0) flush_stanza()
+	pass++
+}
+/^[[:space:]]*$/ {
+	flush_stanza()
+	next
+}
+{
+	if ($0 ~ /^Package:[[:space:]]+/) {
+		pkg = $0
+		sub(/^Package:[[:space:]]+/, "", pkg)
+		sub(/[[:space:]]+$/, "", pkg)
+	}
+	buf = (buf == "" ? $0 "\n" : buf $0 "\n")
+}
+END {
+	flush_stanza()
+}
+' "$ROM_STATUS" "$OVL_STATUS" > "$TMP_OUT"
+
+if [ $? -eq 0 ] && [ -s "$TMP_OUT" ]; then
+	mv -f "$TMP_OUT" /usr/lib/opkg/status
+	logger -t sbe-opkg-sync "reconciled overlay opkg status with /rom"
+else
+	rm -f "$TMP_OUT"
+fi
+
+rm -f "$TMP_OVL" "$TMP_VIS"
+exit 0
