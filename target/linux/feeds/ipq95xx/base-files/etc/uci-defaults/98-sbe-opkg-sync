@@ -1,9 +1,24 @@
 #!/bin/sh
-# SBE1V1K: reconcile /overlay/upper/usr/lib/opkg/status with /rom after a
-# keep-settings sysupgrade. On SBE1V1K, rootfs_data (eMMC P28) is preserved
-# across upgrades, so an overlay opkg/status shadows /rom/usr/lib/opkg/status,
-# leaving ghost entries for removed /rom packages (causing missing *.list
-# errors like luci-app-turboacc.list) while hiding newly built-in /rom packages.
+# SBE1V1K:
+# 1) Configure /etc/opkg/distfeeds.conf for USTC mirror (aarch64_cortex-a53)
+#    and disable non-existent upstream QCA/ipq95xx feeds so opkg update works
+#    cleanly with zero 404 errors (both fresh flash and keep-settings upgrades).
+# 2) Reconcile /overlay/upper/usr/lib/opkg/status with /rom after a
+#    keep-settings sysupgrade. On SBE1V1K, rootfs_data (eMMC P28) is preserved
+#    across upgrades, so an overlay opkg/status shadows /rom/usr/lib/opkg/status,
+#    leaving ghost entries for removed /rom packages (causing missing *.list
+#    errors like luci-app-turboacc.list) while hiding newly built-in /rom packages.
+
+DISTFEEDS="/etc/opkg/distfeeds.conf"
+if [ -f "$DISTFEEDS" ]; then
+	sed -i \
+		-e 's|https://downloads\.openwrt\.org|https://mirrors.ustc.edu.cn/openwrt|g' \
+		-e 's|http://downloads\.openwrt\.org|https://mirrors.ustc.edu.cn/openwrt|g' \
+		-e 's|/packages/aarch64_cortex-a73_neon-vfpv4/|/packages/aarch64_cortex-a53/|g' \
+		-e 's|^src/gz openwrt_core |# src/gz openwrt_core |' \
+		-e 's|^src/gz openwrt_qca_|# src/gz openwrt_qca_|' \
+		"$DISTFEEDS" 2>/dev/null || true
+fi
 
 ROM_STATUS="/rom/usr/lib/opkg/status"
 OVL_STATUS="/overlay/upper/usr/lib/opkg/status"
