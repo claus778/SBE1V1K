@@ -26,7 +26,7 @@
   git diff --stat openwrt-24.10..main
   ```
 - **内核版本**：QSDK 14 Linux `6.6.116`（OpenWrt 发行版本标识 `24.10.8`，非 SNAPSHOT）
-- **精简范围**：仅构建 `askey_sbe1v1k` 单机型固件（`Profile/SBE1V1K`），集成 Argon 主题、UPnP（替代不兼容的 FullCone/TurboACC）、Docker（`docker` / `dockerd` / `docker-compose` / `luci-app-dockerman`）、iStore、自研 `luci-app-sbe-sysctrl`（CPU 调频与 PWM 风扇温控）及 `luci-app-sbe-nss`（高通 PPE/PPE-DS 硬件加速监控与 TCP CUBIC/BBR 切换），不包含 TurboACC / PassWall / OpenClash / Samba4 / StrongSwan / PON / MACsec / 音频 / 蓝牙 / 实验室测试工具。
+- **精简范围**：仅构建 `askey_sbe1v1k` 单机型固件（`Profile/SBE1V1K`），集成 Argon 主题、UPnP（替代不兼容的 FullCone/TurboACC）、iStore、自研 `luci-app-sbe-sysctrl`（CPU 调频与 PWM 风扇温控）及 `luci-app-sbe-nss`（高通 PPE/PPE-DS 硬件加速监控与 TCP CUBIC/BBR 切换），不包含 TurboACC / Docker / PassWall / OpenClash / Samba4 / StrongSwan / PON / MACsec / 音频 / 蓝牙 / 实验室测试工具。
 - **实测产物**：`openwrt-24.10.8-r0+29343-180b4e0d80-ipq95xx-generic-askey_sbe1v1k-squashfs-sysupgrade.bin`（约 50 MB）
 
 ---
