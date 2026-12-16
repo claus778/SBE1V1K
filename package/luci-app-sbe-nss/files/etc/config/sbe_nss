@@ -1,0 +1,7 @@
+config sbe_nss 'global'
+	option ipv4_accel '1'
+	option ipv6_accel '1'
+	option sfe_fast_xmit '0'
+	option tcp_cc 'cubic'
+	option tcp_fastopen '3'
+	option skb_profile 'balanced'

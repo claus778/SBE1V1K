@@ -5,36 +5,17 @@
 'require dom';
 'require ui';
 
-var callNssStatus = rpc.declare({
-	object: 'luci.sbe_nss',
-	method: 'status'
-});
-
-var callNssDetails = rpc.declare({
-	object: 'luci.sbe_nss',
-	method: 'details'
-});
-
-var callNssDefunct = rpc.declare({
-	object: 'luci.sbe_nss',
-	method: 'defunct'
-});
-
-var callNssRestartEcm = rpc.declare({
-	object: 'luci.sbe_nss',
-	method: 'restart_ecm'
-});
-
-var callNssReloadSysctl = rpc.declare({
-	object: 'luci.sbe_nss',
-	method: 'reload_sysctl'
-});
-
-var callNssSetTcpCc = rpc.declare({
-	object: 'luci.sbe_nss',
-	method: 'set_tcp_cc',
-	params: [ 'algo' ]
-});
+var callNssStatus = rpc.declare({ object: 'luci.sbe_nss', method: 'status' });
+var callNssDetails = rpc.declare({ object: 'luci.sbe_nss', method: 'details' });
+var callNssDefunct = rpc.declare({ object: 'luci.sbe_nss', method: 'defunct' });
+var callNssRestartEcm = rpc.declare({ object: 'luci.sbe_nss', method: 'restart_ecm' });
+var callNssReloadSysctl = rpc.declare({ object: 'luci.sbe_nss', method: 'reload_sysctl' });
+var callNssDropCaches = rpc.declare({ object: 'luci.sbe_nss', method: 'drop_caches' });
+var callNssSetTcpCc = rpc.declare({ object: 'luci.sbe_nss', method: 'set_tcp_cc', params: [ 'algo' ] });
+var callNssSetAccel = rpc.declare({ object: 'luci.sbe_nss', method: 'set_accel', params: [ 'proto', 'enabled' ] });
+var callNssSetSfeFast = rpc.declare({ object: 'luci.sbe_nss', method: 'set_sfe_fast_xmit', params: [ 'enabled' ] });
+var callNssSetTfo = rpc.declare({ object: 'luci.sbe_nss', method: 'set_tfo', params: [ 'enabled' ] });
+var callNssSetSkb = rpc.declare({ object: 'luci.sbe_nss', method: 'set_skb_profile', params: [ 'profile' ] });
 
 var STYLE_TEXT = [
 	'#sbe-nss-root { max-width: 100%; overflow-x: hidden; }',
@@ -49,18 +30,27 @@ var STYLE_TEXT = [
 	'#sbe-nss-root .sbe-ok { background: #2e7d32; }',
 	'#sbe-nss-root .sbe-warn { background: #ef6c00; }',
 	'#sbe-nss-root .sbe-err { background: #c62828; }',
+	'#sbe-nss-root .sbe-ctrl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }',
+	'#sbe-nss-root .sbe-ctrl-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(127,127,127,.22); background: rgba(127,127,127,.04); min-width: 0; }',
+	'#sbe-nss-root .sbe-ctrl-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }',
+	'#sbe-nss-root .sbe-ctrl-title { font-size: 13px; font-weight: 600; }',
+	'#sbe-nss-root .sbe-ctrl-sub { font-size: 11px; opacity: .7; }',
+	'#sbe-nss-root .sbe-seg { display: inline-flex; flex-wrap: nowrap; gap: 4px; flex-shrink: 0; }',
+	'#sbe-nss-root .sbe-seg .btn { margin: 0 !important; padding: 3px 10px; min-height: 30px; line-height: 1.3; font-size: 12px; }',
 	'#sbe-nss-root .sbe-kv-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }',
 	'#sbe-nss-root .sbe-kv-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(127,127,127,.2); background: rgba(127,127,127,.04); min-width: 0; }',
 	'#sbe-nss-root .sbe-kv-k { font-size: 12px; opacity: .72; font-weight: 600; }',
 	'#sbe-nss-root .sbe-kv-v { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; word-break: break-word; }',
-	'#sbe-nss-root .sbe-cc-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }',
-	'#sbe-nss-root .sbe-cc-btns .btn { margin: 0 !important; padding: 2px 10px; min-height: 28px; line-height: 1.4; }',
 	'#sbe-nss-root .sbe-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }',
 	'#sbe-nss-root .sbe-pre { max-height: 260px; overflow: auto; padding: 10px; border: 1px solid rgba(127,127,127,.28); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }',
 	'@media (max-width: 768px) {',
 	'  #sbe-nss-root .sbe-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }',
 	'  #sbe-nss-root .sbe-kpi { padding: 10px; }',
 	'  #sbe-nss-root .sbe-kpi-val { font-size: 18px; }',
+	'  #sbe-nss-root .sbe-ctrl-grid { grid-template-columns: 1fr; gap: 8px; }',
+	'  #sbe-nss-root .sbe-ctrl-item { flex-direction: column; align-items: stretch; gap: 8px; }',
+	'  #sbe-nss-root .sbe-seg { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }',
+	'  #sbe-nss-root .sbe-seg .btn { width: 100%; min-height: 34px; text-align: center; }',
 	'  #sbe-nss-root .sbe-kv-list { grid-template-columns: 1fr; gap: 8px; }',
 	'  #sbe-nss-root .sbe-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px; }',
 	'  #sbe-nss-root .sbe-actions .btn { width: 100%; min-height: 36px; text-align: center; }',
@@ -80,13 +70,14 @@ function num(v) {
 }
 
 function fmtSize(b) {
-	if (b == null)
-		return '-';
-	if (b >= 1048576)
-		return '%.0fM'.format(b / 1048576);
-	if (b >= 1024)
-		return '%.0fK'.format(b / 1024);
+	if (b == null) return '-';
+	if (b >= 1048576) return '%.0fM'.format(b / 1048576);
+	if (b >= 1024) return '%.0fK'.format(b / 1024);
 	return '%dB'.format(b);
+}
+
+function fmtMb(kb) {
+	return (kb != null) ? '%.0fM'.format(kb / 1024) : '-';
 }
 
 function badge(text, cls) {
@@ -104,12 +95,21 @@ function progressBar(value, max) {
 	}, E('div', { 'style': 'width:%.2f%%'.format(pc) }));
 }
 
+function segBtn(label, active, disabled, handler) {
+	return E('button', {
+		'class': 'btn cbi-button ' + (active ? 'cbi-button-apply' : 'cbi-button-neutral'),
+		'disabled': (active || disabled) ? 'disabled' : null,
+		'click': ui.createHandlerFn(null, handler)
+	}, label);
+}
+
 function renderKpis(st) {
 	var ppe = st.ppe || {};
 	var sfe = st.sfe || {};
 	var ct = st.conntrack || {};
+	var mem = st.memory || {};
 	var sfeTotal = (sfe.v4_total || 0) + (sfe.v6_total || 0);
-	var ctPct = (ct.count != null && ct.max > 0) ? (ct.count * 100 / ct.max) : 0;
+	var memPct = (mem.total_kb > 0) ? (mem.used_kb * 100 / mem.total_kb) : 0;
 
 	return E('div', { 'class': 'sbe-kpi-grid' }, [
 		E('div', { 'class': 'sbe-kpi' }, [
@@ -123,40 +123,108 @@ function renderKpis(st) {
 			E('div', { 'class': 'sbe-kpi-sub' }, 'TCP %s · UDP %s'.format(num(ppe.v6_tcp), num(ppe.v6_udp)))
 		]),
 		E('div', { 'class': 'sbe-kpi' }, [
-			E('div', { 'class': 'sbe-kpi-label' }, 'SFE 转发'),
-			E('div', { 'class': 'sbe-kpi-val' }, String(sfeTotal)),
-			E('div', { 'class': 'sbe-kpi-sub' }, 'v4 %s · v6 %s'.format(num(sfe.v4_total), num(sfe.v6_total)))
+			E('div', { 'class': 'sbe-kpi-label' }, 'SFE / Conntrack'),
+			E('div', { 'class': 'sbe-kpi-val' }, '%s / %s'.format(String(sfeTotal), num(ct.count))),
+			E('div', { 'class': 'sbe-kpi-sub' }, '上限 %s'.format(num(ct.max)))
 		]),
 		E('div', { 'class': 'sbe-kpi' }, [
-			E('div', { 'class': 'sbe-kpi-label' }, 'Conntrack'),
-			E('div', { 'class': 'sbe-kpi-val' }, ct.count != null ? '%d / %s'.format(ct.count, num(ct.max)) : '-'),
-			(ct.count != null && ct.max != null)
+			E('div', { 'class': 'sbe-kpi-label' }, '内存使用'),
+			E('div', { 'class': 'sbe-kpi-val' }, mem.total_kb ? '%s / %s'.format(fmtMb(mem.used_kb), fmtMb(mem.total_kb)) : '-'),
+			mem.total_kb
 				? E('div', {}, [
-					progressBar(ct.count, ct.max),
-					E('div', { 'class': 'sbe-kpi-sub' }, '%.1f%%'.format(ctPct))
+					progressBar(mem.used_kb, mem.total_kb),
+					E('div', { 'class': 'sbe-kpi-sub' }, '%.0f%% · 缓存 %s'.format(memPct, fmtMb(mem.cached_kb)))
 				])
 				: E('div', { 'class': 'sbe-kpi-sub' }, '-')
 		])
 	]);
 }
 
-function renderSummary(st, onSwitchCc) {
+function renderControls(st, handlers) {
+	var ecm = st.ecm || {};
+	var sc = st.sysctl || {};
+	var skb = st.skb_recycler || {};
+	var v4On = (ecm.loaded && ecm.ipv4_stopped !== 1);
+	var v6On = (ecm.loaded && ecm.ipv6_stopped !== 1);
+	var fastOn = (ecm.sfe_fast_xmit === 1);
+	var tfoOn = (sc.tcp_fastopen > 0);
+	var availCc = Array.isArray(sc.available_tcp_cc) ? sc.available_tcp_cc : [];
+	var hasBbr = (availCc.indexOf('bbr') >= 0);
+
+	var rows = [
+		{
+			title: 'PPE / ECM IPv4 加速',
+			sub: v4On ? '硬件加速运行中' : '已暂停',
+			ctrl: E('span', { 'class': 'sbe-seg' }, [
+				segBtn('开启', v4On, !ecm.loaded, function() { return handlers.setAccel('ipv4', 1); }),
+				segBtn('暂停', !v4On, !ecm.loaded, function() { return handlers.setAccel('ipv4', 0); })
+			])
+		},
+		{
+			title: 'PPE / ECM IPv6 加速',
+			sub: v6On ? '硬件加速运行中' : '已暂停',
+			ctrl: E('span', { 'class': 'sbe-seg' }, [
+				segBtn('开启', v6On, !ecm.loaded, function() { return handlers.setAccel('ipv6', 1); }),
+				segBtn('暂停', !v6On, !ecm.loaded, function() { return handlers.setAccel('ipv6', 0); })
+			])
+		},
+		{
+			title: 'SFE Fast Xmit 快速直通',
+			sub: fastOn ? '已开启（已含 Wi-Fi 7 内核修复）' : '已关闭（保守模式）',
+			ctrl: E('span', { 'class': 'sbe-seg' }, [
+				segBtn('开启', fastOn, ecm.sfe_fast_xmit == null, function() { return handlers.setSfeFast(1); }),
+				segBtn('关闭', !fastOn, ecm.sfe_fast_xmit == null, function() { return handlers.setSfeFast(0); })
+			])
+		},
+		{
+			title: 'TCP 拥塞控制',
+			sub: sc.tcp_cc ? ('当前 ' + sc.tcp_cc) : '-',
+			ctrl: E('span', { 'class': 'sbe-seg' }, [
+				segBtn('CUBIC', sc.tcp_cc === 'cubic', false, function() { return handlers.setTcpCc('cubic'); }),
+				segBtn(hasBbr ? 'BBR' : 'BBR 未加载', sc.tcp_cc === 'bbr', !hasBbr, function() { return handlers.setTcpCc('bbr'); })
+			])
+		},
+		{
+			title: 'TCP Fast Open (TFO)',
+			sub: tfoOn ? '已启用 (3)' : '已关闭 (0)',
+			ctrl: E('span', { 'class': 'sbe-seg' }, [
+				segBtn('开启', tfoOn, false, function() { return handlers.setTfo(1); }),
+				segBtn('关闭', !tfoOn, false, function() { return handlers.setTfo(0); })
+			])
+		},
+		{
+			title: 'SKB 内存回收池',
+			sub: skb.max_skbs != null ? '%s / %s'.format(num(skb.max_skbs), num(skb.max_spare_skbs)) : '-',
+			ctrl: E('span', { 'class': 'sbe-seg' }, [
+				segBtn('省内存', skb.profile === 'low', skb.max_skbs == null, function() { return handlers.setSkb('low'); }),
+				segBtn('均衡', skb.profile === 'balanced', skb.max_skbs == null, function() { return handlers.setSkb('balanced'); }),
+				segBtn('极限', skb.profile === 'max', skb.max_skbs == null, function() { return handlers.setSkb('max'); })
+			])
+		}
+	];
+
+	return E('div', { 'class': 'sbe-ctrl-grid' }, rows.map(function(r) {
+		return E('div', { 'class': 'sbe-ctrl-item' }, [
+			E('div', { 'class': 'sbe-ctrl-meta' }, [
+				E('div', { 'class': 'sbe-ctrl-title' }, r.title),
+				E('div', { 'class': 'sbe-ctrl-sub' }, r.sub)
+			]),
+			r.ctrl
+		]);
+	}));
+}
+
+function renderSummary(st) {
 	var ecm = st.ecm || {};
 	var ds = st.ppe_ds || {};
-	var skb = st.skb_recycler || {};
 	var sc = st.sysctl || {};
+	var mem = st.memory || {};
 
-	var ecmVal;
-	if (!ecm.loaded) {
-		ecmVal = [ badge('未加载', 'sbe-err') ];
-	} else if (ecm.ipv4_stopped === 1 && ecm.ipv6_stopped === 1) {
-		ecmVal = [ badge('已暂停', 'sbe-warn') ];
-	} else {
-		ecmVal = [
-			badge('运行中', 'sbe-ok'),
-			E('span', {}, 'DB %s · 接口 %s · 节点 %s'.format(num(ecm.conns), num(ecm.ifaces), num(ecm.nodes)))
-		];
-	}
+	var ecmVal = !ecm.loaded
+		? [ badge('未加载', 'sbe-err') ]
+		: (ecm.ipv4_stopped === 1 && ecm.ipv6_stopped === 1)
+			? [ badge('已暂停', 'sbe-warn') ]
+			: [ badge('运行中', 'sbe-ok'), E('span', {}, 'DB %s · 接口 %s · 节点 %s'.format(num(ecm.conns), num(ecm.ifaces), num(ecm.nodes))) ];
 
 	var dsVal = ds.enabled
 		? [ badge('已启用', 'sbe-ok'), E('span', {}, ds.nodes != null ? '%d 节点'.format(ds.nodes) : '') ]
@@ -167,55 +235,24 @@ function renderSummary(st, onSwitchCc) {
 		? [ badge('fw4 冲突', 'sbe-err'), E('span', {}, '请关闭防火墙流卸载') ]
 		: [ badge('PPE 独占', 'sbe-ok') ];
 
-	var sfeFastVal = (ecm.sfe_fast_xmit == null)
-		? [ E('span', {}, '-') ]
-		: (ecm.sfe_fast_xmit === 0
-			? [ badge('关闭', 'sbe-ok') ]
-			: [ badge('开启', 'sbe-warn') ]);
-
-	var availCc = Array.isArray(sc.available_tcp_cc) ? sc.available_tcp_cc : [];
-	var hasBbr = (availCc.indexOf('bbr') >= 0);
-	var ccVal = [];
-	if (sc.tcp_cc) {
-		ccVal.push(badge(sc.tcp_cc, sc.tcp_cc === 'cubic' ? 'sbe-ok' : 'sbe-warn'));
-		if (onSwitchCc) {
-			ccVal.push(E('span', { 'class': 'sbe-cc-btns' }, [
-				E('button', {
-					'class': 'btn cbi-button ' + (sc.tcp_cc === 'cubic' ? 'cbi-button-apply' : 'cbi-button-neutral'),
-					'disabled': (sc.tcp_cc === 'cubic') ? 'disabled' : null,
-					'click': ui.createHandlerFn(null, function() { return onSwitchCc('cubic'); })
-				}, 'CUBIC'),
-				E('button', {
-					'class': 'btn cbi-button ' + (sc.tcp_cc === 'bbr' ? 'cbi-button-apply' : 'cbi-button-action'),
-					'disabled': (sc.tcp_cc === 'bbr' || !hasBbr) ? 'disabled' : null,
-					'click': ui.createHandlerFn(null, function() { return onSwitchCc('bbr'); })
-				}, hasBbr ? 'BBR' : 'BBR 未加载')
-			]));
-		}
-	} else {
-		ccVal.push(E('span', {}, '-'));
-	}
-
 	var bufOk = (sc.rmem_max >= 16777216 && sc.wmem_max >= 16777216);
 	var bufVal = [
 		badge(bufOk ? '16M' : fmtSize(sc.rmem_max), bufOk ? 'sbe-ok' : 'sbe-warn'),
-		E('span', {}, '默认 %s · backlog %s'.format(fmtSize(sc.rmem_default), num(sc.netdev_max_backlog)))
+		E('span', {}, '默认 %s · backlog %s%s'.format(
+			fmtSize(sc.rmem_default), num(sc.netdev_max_backlog),
+			sc.edma_rps_cores != null ? ' · RPS %d 核'.format(sc.edma_rps_cores) : ''))
 	];
 
-	var skbVal = [
-		E('span', {}, '%s / %s%s'.format(
-			num(skb.max_skbs), num(skb.max_spare_skbs),
-			sc.edma_rps_cores != null ? ' · RPS %d 核'.format(sc.edma_rps_cores) : ''))
+	var memVal = [
+		E('span', {}, '可用 %s · 缓存 %s · Slab %s'.format(fmtMb(mem.avail_kb), fmtMb(mem.cached_kb), fmtMb(mem.slab_kb)))
 	];
 
 	var items = [
 		[ 'ECM 引擎', ecmVal ],
 		[ 'Wi-Fi 7 PPE-DS', dsVal ],
 		[ '加速归属', fw4Val ],
-		[ 'SFE Fast Xmit', sfeFastVal ],
-		[ 'TCP 算法', ccVal ],
-		[ 'Socket 缓冲', bufVal ],
-		[ 'SKB 回收池 / RPS', skbVal ]
+		[ 'Socket 缓冲 / RPS', bufVal ],
+		[ '系统内存详情', memVal ]
 	];
 
 	return E('div', { 'class': 'sbe-kv-list' }, items.map(function(it) {
@@ -292,25 +329,54 @@ return view.extend({
 
 	render: function(st) {
 		var kpiBox = E('div', {});
+		var ctrlBox = E('div', {});
 		var summaryBox = E('div', {});
 		var counterBox = E('div', {});
 		var portsBox = E('div', {});
 		var detailBox = E('div', { 'style': 'display:none;margin-top:12px' });
 
-		function handleSwitchCc(algo) {
-			return callNssSetTcpCc(algo).then(function(res) {
-				if (res && res.ok)
-					ui.addNotification(null, E('p', 'TCP 算法已切换为 ' + (res.tcp_cc || algo)), 'info');
-				else
-					ui.addNotification(null, E('p', '切换失败：' + ((res && res.error) || '未知错误')), 'warning');
-				return refreshNow();
-			});
+		function notify(ok, okMsg, errMsg) {
+			ui.addNotification(null, E('p', ok ? okMsg : errMsg), ok ? 'info' : 'warning');
 		}
+
+		var handlers = {
+			setAccel: function(proto, en) {
+				return callNssSetAccel(proto, en).then(function(res) {
+					notify(res && res.ok, proto.toUpperCase() + ' 加速已' + (en ? '开启' : '暂停'), '操作失败：' + ((res && res.error) || '未知错误'));
+					return refreshNow();
+				});
+			},
+			setSfeFast: function(en) {
+				return callNssSetSfeFast(en).then(function(res) {
+					notify(res && res.ok, 'SFE Fast Xmit 已' + (en ? '开启' : '关闭'), '操作失败：' + ((res && res.error) || '未知错误'));
+					return refreshNow();
+				});
+			},
+			setTcpCc: function(algo) {
+				return callNssSetTcpCc(algo).then(function(res) {
+					notify(res && res.ok, 'TCP 算法已切换为 ' + ((res && res.tcp_cc) || algo), '切换失败：' + ((res && res.error) || '未知错误'));
+					return refreshNow();
+				});
+			},
+			setTfo: function(en) {
+				return callNssSetTfo(en).then(function(res) {
+					notify(res && res.ok, 'TCP Fast Open 已' + (en ? '开启' : '关闭'), '操作失败：' + ((res && res.error) || '未知错误'));
+					return refreshNow();
+				});
+			},
+			setSkb: function(prof) {
+				return callNssSetSkb(prof).then(function(res) {
+					notify(res && res.ok, 'SKB 回收池已切换为 ' + (res ? (res.max_skbs + ' / ' + res.max_spare_skbs) : prof), '操作失败：' + ((res && res.error) || '未知错误'));
+					return refreshNow();
+				});
+			}
+		};
 
 		function applyData(d) {
 			d = d || {};
 			dom.content(kpiBox, renderKpis(d));
-			dom.content(summaryBox, renderSummary(d, handleSwitchCc));
+			dom.content(ctrlBox, renderControls(d, handlers));
+			dom.content(summaryBox, renderSummary(d));
 			dom.content(counterBox, renderCounters(d));
 			dom.content(portsBox, renderPorts(d));
 		}
@@ -331,7 +397,7 @@ return view.extend({
 			'class': 'btn cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(this, function() {
 				return callNssDefunct().then(function(res) {
-					ui.addNotification(null, E('p', (res && res.ok) ? '加速表已清空' : ('清空失败：' + ((res && res.error) || '未知错误'))), (res && res.ok) ? 'info' : 'warning');
+					notify(res && res.ok, '加速表已清空', '清空失败：' + ((res && res.error) || '未知错误'));
 					return refreshNow();
 				});
 			})
@@ -341,17 +407,28 @@ return view.extend({
 			'class': 'btn cbi-button cbi-button-apply',
 			'click': ui.createHandlerFn(this, function() {
 				return callNssRestartEcm().then(function(res) {
-					ui.addNotification(null, E('p', (res && res.ok) ? 'ECM 服务已重启' : '重启 ECM 失败'), (res && res.ok) ? 'info' : 'warning');
+					notify(res && res.ok, 'ECM 服务已重启', '重启 ECM 失败');
 					return refreshNow();
 				});
 			})
 		}, '重启 ECM');
 
+		var btnDropMem = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(this, function() {
+				return callNssDropCaches().then(function(res) {
+					var freed = (res && res.after_avail_kb > res.before_avail_kb) ? ((res.after_avail_kb - res.before_avail_kb) / 1024) : 0;
+					notify(res && res.ok, '缓存已释放（新增可用 %.0f MB）'.format(freed), '释放缓存失败');
+					return refreshNow();
+				});
+			})
+		}, '释放内存');
+
 		var btnSysctl = E('button', {
 			'class': 'btn cbi-button cbi-button-neutral',
 			'click': ui.createHandlerFn(this, function() {
 				return callNssReloadSysctl().then(function(res) {
-					ui.addNotification(null, E('p', (res && res.ok) ? 'sysctl 已重载' : '重载失败'), (res && res.ok) ? 'info' : 'warning');
+					notify(res && res.ok, 'sysctl 已重载', '重载失败');
 					return refreshNow();
 				});
 			})
@@ -385,8 +462,12 @@ return view.extend({
 			kpiBox,
 			E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'cbi-section-node sbe-actions' }, [
-					btnRefresh, btnDefunct, btnRestartEcm, btnSysctl, btnDetails
+					btnRefresh, btnDefunct, btnRestartEcm, btnDropMem, btnSysctl, btnDetails
 				])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, '加速控制'),
+				ctrlBox
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '运行状态'),

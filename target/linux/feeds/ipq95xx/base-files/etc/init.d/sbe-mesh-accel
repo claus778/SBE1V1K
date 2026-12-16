@@ -14,7 +14,10 @@ START=99
 
 start() {
 	local lock=/var/run/sbe-mesh-accel.lock knob=/proc/sys/net/ecm/sfe_fast_xmit_enable
-	[ "$(cat "$knob" 2>/dev/null)" = 0 ] && return 0
+	local want
+	want="$(uci -q get sbe_nss.global.sfe_fast_xmit)"
+	[ "$want" = "1" ] || want="0"
+	[ "$(cat "$knob" 2>/dev/null)" = "$want" ] && return 0
 	# a lock older than the wait window is what a killed waiter left behind
 	if [ -d "$lock" ]; then
 		[ $(( $(date +%s) - $(date -r "$lock" +%s 2>/dev/null || echo 0) )) -lt 130 ] && return 0
@@ -28,8 +31,8 @@ start() {
 		done
 		rmdir "$lock"
 		[ -w "$knob" ] || exit 0
-		[ "$(cat "$knob" 2>/dev/null)" = 0 ] && exit 0
-		echo 0 > "$knob"
-		logger -t sbe-mesh-accel "SFE fast_xmit off (ath12k Wi-Fi stability)"
+		[ "$(cat "$knob" 2>/dev/null)" = "$want" ] && exit 0
+		echo "$want" > "$knob"
+		logger -t sbe-mesh-accel "SFE fast_xmit=$want"
 	) &
 }

@@ -11,14 +11,14 @@ fi
 # 2. Remove superseded 90-sbe-10g.conf if carried over in overlay
 [ -f /etc/sysctl.d/90-sbe-10g.conf ] && rm -f /etc/sysctl.d/90-sbe-10g.conf
 
-# 3. Upgrade old SKB recycler default (1024/256) to 4096/1024 on 2 GB RAM devices
+# 3. Upgrade old SKB recycler default (1024/256) to balanced 2048/512 on 2 GB RAM devices
 memtotal=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
 if [ "${memtotal:-0}" -ge 1048576 ] 2>/dev/null; then
 	cur_skbs=$(uci -q get skb_recycler.@skb[0].max_skbs)
 	cur_spare=$(uci -q get skb_recycler.@skb[0].max_spare_skbs)
 	if [ "$cur_skbs" = "1024" ] && [ "$cur_spare" = "256" ]; then
-		uci -q set skb_recycler.@skb[0].max_skbs='4096'
-		uci -q set skb_recycler.@skb[0].max_spare_skbs='1024'
+		uci -q set skb_recycler.@skb[0].max_skbs='2048'
+		uci -q set skb_recycler.@skb[0].max_spare_skbs='512'
 		uci commit skb_recycler
 	fi
 fi

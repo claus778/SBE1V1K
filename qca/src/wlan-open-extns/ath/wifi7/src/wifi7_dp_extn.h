@@ -97,41 +97,56 @@ bool ath12k_dp_tx_check_fast_path(struct sk_buff *skb, u32 info_flags,
 	u8 link_id;
 
 	if (likely(skb->fast_xmit)) {
+		/* Non-802.3-encap, 802.11s mesh, monitor, or mcast/bcast frames cannot
+		 * use the 802.3 unicast fast path: clear fast_xmit and fall back to
+		 * the normal TX path instead of dropping the packet.
+		 */
+		if (unlikely(!(info_flags & IEEE80211_TX_CTL_HW_80211_ENCAP) ||
+			     ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR ||
+			     ahvif->vif->type == NL80211_IFTYPE_MESH_POINT ||
+			     is_multicast_ether_addr(((struct ethhdr *)skb->data)->h_dest))) {
+			skb->fast_xmit = 0;
+			return false;
+		}
+
 		/* Primary: extract link_id from MLO assist tag in skb->mark */
 		if (likely((skb->mark & ATH12K_MLO_METADATA_MLO_ASSIST_TAG_MASK) ==
 			   ATH12K_MLO_METADATA_MLO_ASSIST_TAG)) {
 			link_id = u32_get_bits(skb->mark,
 					       ATH12K_MLO_METADATA_LINKID_MASK);
-
-		} else if (info_flags & IEEE80211_TX_CTL_HW_80211_ENCAP) {
-			if (unlikely(!ath12k_wifi7_dp_tx_fetch_link_id(ahvif,
-								       skb, &link_id)))
-				goto drop;
-		} else {
-			goto drop;
+		} else if (likely(hweight_long(ahvif->links_map) == 1)) {
+			/* Single-link AP VAP (e.g. per-band 2.4G/5G/6G MLD): resolve
+			 * link_id locklessly in O(1), avoiding 3-SoC dp_lock contention
+			 * and MLD/WDS peer hash misses.
+			 */
+			link_id = ffs(ahvif->links_map) - 1;
+		} else if (unlikely(!ath12k_wifi7_dp_tx_fetch_link_id(ahvif,
+								      skb, &link_id))) {
+			skb->fast_xmit = 0;
+			return false;
 		}
 
 		/* Validate link_id bounds before array access */
 		if (unlikely(link_id >= ATH12K_NUM_MAX_LINKS ||
-			     (ATH12K_SCAN_LINKS_MASK & BIT(link_id))))
-			goto drop;
+			     (ATH12K_SCAN_LINKS_MASK & BIT(link_id)))) {
+			skb->fast_xmit = 0;
+			return false;
+		}
 
 		arvif = rcu_dereference(ahvif->link[link_id]);
-		if (unlikely(!arvif || !arvif->ar))
-			goto drop;
+		if (unlikely(!arvif || !arvif->ar)) {
+			skb->fast_xmit = 0;
+			return false;
+		}
 
 		skb_ctrl->flags |= DP_SKB_FAST_TX;
 		is_recycler = (skb->fast_recycled = !!skb->is_from_recycler);
 		if (likely(is_recycler))
 			skb_ctrl->flags |= DP_SKB_RECYCLED;
+		local_bh_disable();
 		ath12k_wifi7_ucast_handler(dp_vif, link_id, NULL, skb, skb_ctrl,
 					   qos_nw_delay, false, NULL);
-		return true;
-
-drop:
-		ath12k_mac_ieee80211_free_txskb(ahvif->ah->hw, skb, NULL, NULL, dp_vif,
-						DP_TX_ENQ_DROP_INV_ENCAP_FAST,
-						0, false);
+		local_bh_enable();
 		return true;
 	}
 

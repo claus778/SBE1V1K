@@ -1,6 +1,6 @@
 {
 	"luci-app-sbe-nss": {
-		"description": "Grant access to SBE1V1K Qualcomm NSS/PPE hardware offload monitor and maintenance",
+		"description": "Grant access to SBE1V1K Qualcomm NSS/PPE hardware offload monitor and controls",
 		"read": {
 			"ubus": {
 				"luci.sbe_nss": [ "status", "details" ]
@@ -8,7 +8,17 @@
 		},
 		"write": {
 			"ubus": {
-				"luci.sbe_nss": [ "defunct", "restart_ecm", "reload_sysctl", "set_tcp_cc" ]
+				"luci.sbe_nss": [
+					"defunct",
+					"restart_ecm",
+					"reload_sysctl",
+					"set_tcp_cc",
+					"set_accel",
+					"set_sfe_fast_xmit",
+					"set_tfo",
+					"set_skb_profile",
+					"drop_caches"
+				]
 			}
 		}
 	}

@@ -1,0 +1,75 @@
+#!/bin/sh /etc/rc.common
+START=99
+
+write_first() {
+	local val="$1"
+	shift
+	local p
+	for p in "$@"; do
+		if [ -w "$p" ]; then
+			echo "$val" > "$p" 2>/dev/null && return 0
+		fi
+	done
+	return 1
+}
+
+apply_settings() {
+	local ipv4_accel ipv6_accel sfe_fast_xmit tcp_cc tcp_fastopen skb_profile
+	config_load sbe_nss
+	config_get ipv4_accel global ipv4_accel "1"
+	config_get ipv6_accel global ipv6_accel "1"
+	config_get sfe_fast_xmit global sfe_fast_xmit "0"
+	config_get tcp_cc global tcp_cc "cubic"
+	config_get tcp_fastopen global tcp_fastopen "3"
+	config_get skb_profile global skb_profile "balanced"
+
+	if [ "$ipv4_accel" = "0" ]; then
+		write_first 1 /sys/kernel/debug/ecm/front_end_ipv4_stop /proc/sys/net/ecm/front_end_ipv4_stop
+	else
+		write_first 0 /sys/kernel/debug/ecm/front_end_ipv4_stop /proc/sys/net/ecm/front_end_ipv4_stop
+	fi
+
+	if [ "$ipv6_accel" = "0" ]; then
+		write_first 1 /sys/kernel/debug/ecm/front_end_ipv6_stop /proc/sys/net/ecm/front_end_ipv6_stop
+	else
+		write_first 0 /sys/kernel/debug/ecm/front_end_ipv6_stop /proc/sys/net/ecm/front_end_ipv6_stop
+	fi
+
+	[ "$sfe_fast_xmit" = "1" ] || sfe_fast_xmit="0"
+	write_first "$sfe_fast_xmit" /proc/sys/net/ecm/sfe_fast_xmit_enable
+
+	case "$tcp_cc" in
+		bbr)
+			grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null || modprobe tcp_bbr 2>/dev/null
+			echo bbr > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null
+			;;
+		cubic)
+			echo cubic > /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null
+			;;
+	esac
+
+	[ "$tcp_fastopen" = "0" ] && echo 0 > /proc/sys/net/ipv4/tcp_fastopen 2>/dev/null || echo 3 > /proc/sys/net/ipv4/tcp_fastopen 2>/dev/null
+
+	case "$skb_profile" in
+		low)
+			echo 1024 > /proc/net/skb_recycler/max_skbs 2>/dev/null
+			echo 256 > /proc/net/skb_recycler/max_spare_skbs 2>/dev/null
+			;;
+		max)
+			echo 4096 > /proc/net/skb_recycler/max_skbs 2>/dev/null
+			echo 1024 > /proc/net/skb_recycler/max_spare_skbs 2>/dev/null
+			;;
+		*)
+			echo 2048 > /proc/net/skb_recycler/max_skbs 2>/dev/null
+			echo 512 > /proc/net/skb_recycler/max_spare_skbs 2>/dev/null
+			;;
+	esac
+}
+
+start() {
+	apply_settings
+}
+
+reload() {
+	apply_settings
+}

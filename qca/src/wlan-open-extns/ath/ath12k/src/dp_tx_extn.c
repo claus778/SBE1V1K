@@ -80,8 +80,13 @@ dma_addr_t ath12k_dp_tx_buffer_map(struct ath12k_dp *dp, struct sk_buff *skb, u3
 	dma_addr_t paddr;
 
 	if (likely(skb_ctrl && (skb_ctrl->flags & DP_SKB_RECYCLED))) {
-		ath12k_core_dma_clean_range_no_dsb(skb->data,
-						   skb->data + DP_TX_SFE_BUFFER_SIZE);
+#ifndef PLATFORM_SDX
+		/* Clean the full packet payload with DSB on non-IO-coherent SoCs
+		 * (e.g. IPQ9574) so SFE fast_xmit / recycler SKBs never expose stale
+		 * cache lines beyond 256 bytes to Wi-Fi DMA.
+		 */
+		dmac_clean_range(skb->data, skb->data + len);
+#endif
 		paddr = virt_to_phys(skb->data);
 		return paddr;
 	}
