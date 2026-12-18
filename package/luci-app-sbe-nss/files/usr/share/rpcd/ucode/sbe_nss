@@ -1,11 +1,20 @@
 'use strict';
 
-import { access, popen, readfile, writefile } from 'fs';
+import { access, lsdir, popen, readfile, writefile } from 'fs';
 import { cursor } from 'uci';
 
 function read_str(path) {
 	const s = readfile(path);
 	return s != null ? trim(s) : null;
+}
+
+function read_str_any(a, b) {
+	const s = read_str(a);
+	return s != null ? s : read_str(b);
+}
+
+function has_tc() {
+	return !!(access('/sbin/tc', 'x') || access('/usr/sbin/tc', 'x'));
 }
 
 function read_int(path) {
@@ -88,6 +97,53 @@ function get_qdisc_map() {
 	return map;
 }
 
+function get_ppe_drv_stats() {
+	const raw = readfile('/sys/kernel/debug/qca-nss-ppe/stats/common_stats');
+	if (!raw)
+		return {};
+	const res = {};
+	let section = '';
+	const wantPpe = {
+		v4_l3_flows: true,
+		v4_l2_flows: true,
+		v4_ds_flows: true,
+		v6_l3_flows: true,
+		v6_l2_flows: true,
+		v6_ds_flows: true
+	};
+	const wantFlow = {
+		v4_create_req: true,
+		v4_create_fail: true,
+		v4_create_fail_conn: true,
+		v4_create_fail_invalid_ds_node: true,
+		v4_create_rfs_req: true,
+		v6_create_req: true,
+		v6_create_fail_conn: true
+	};
+	for (let line in split(raw, /\n/)) {
+		if (index(line, 'PPE stats:') >= 0) {
+			section = 'ppe';
+			continue;
+		}
+		if (index(line, 'PPE flow stats:') >= 0) {
+			section = 'flow';
+			continue;
+		}
+		if (index(line, 'PPE tunnel stats:') >= 0) {
+			section = 'tunnel';
+			continue;
+		}
+		if (section != 'ppe' && section != 'flow')
+			continue;
+		const m = match(line, /\[([a-z0-9_]+)\]:\s*([0-9]+)/);
+		if (!m)
+			continue;
+		if ((section == 'ppe' && wantPpe[m[1]]) || (section == 'flow' && wantFlow[m[1]]))
+			res[m[1]] = +m[2];
+	}
+	return res;
+}
+
 function get_ports_status() {
 	const qdiscs = get_qdisc_map();
 	const defs = [
@@ -96,6 +152,17 @@ function get_ports_status() {
 		{ name: 'eth2', label: '1G LAN 1' },
 		{ name: 'eth3', label: '1G LAN 2' }
 	];
+	const seen = { eth0: true, eth1: true, eth2: true, eth3: true };
+	const netdevs = lsdir('/sys/class/net') || [];
+	sort(netdevs);
+	for (let dev in netdevs) {
+		if (seen[dev])
+			continue;
+		if (match(dev, /^pppoe-/))
+			push(defs, { name: dev, label: 'PPPoE' });
+		else if (match(dev, /^eth[0-9]\./))
+			push(defs, { name: dev, label: 'VLAN' });
+	}
 	const ports = [];
 	for (let d in defs) {
 		const base = `/sys/class/net/${d.name}`;
@@ -191,6 +258,8 @@ function get_nss_status() {
 			enabled: ppe_ds_enabled,
 			nodes: ppe_ds_nodes
 		},
+		ppe_drv: get_ppe_drv_stats(),
+		tc_present: has_tc(),
 		conntrack: {
 			count: read_int('/proc/sys/net/netfilter/nf_conntrack_count'),
 			max: read_int('/proc/sys/net/netfilter/nf_conntrack_max')
@@ -229,8 +298,15 @@ const methods = {
 		call: function() {
 			return {
 				ppe_ds_node_info: read_str('/sys/kernel/debug/qca-nss-ppe/ppe_ds/ppe_ds_node_info') || '',
-				ppe_v4_exceptions: read_str('/sys/kernel/debug/ecm/ecm_ppe_ipv4/ecm_ppe_v4_exception_stats') || '',
-				ppe_v6_exceptions: read_str('/sys/kernel/debug/ecm/ecm_ppe_ipv6/ecm_ppe_v6_exception_stats') || ''
+				ppe_v4_exceptions: read_str_any(
+					'/sys/kernel/debug/ecm/stats/ecm_ppe_v4_exception_stats',
+					'/sys/kernel/debug/ecm/ecm_ppe_ipv4/ecm_ppe_v4_exception_stats'
+				) || '',
+				ppe_v6_exceptions: read_str_any(
+					'/sys/kernel/debug/ecm/stats/ecm_ppe_v6_exception_stats',
+					'/sys/kernel/debug/ecm/ecm_ppe_ipv6/ecm_ppe_v6_exception_stats'
+				) || '',
+				ppe_common_stats: read_str('/sys/kernel/debug/qca-nss-ppe/stats/common_stats') || ''
 			};
 		}
 	},

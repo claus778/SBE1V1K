@@ -5,10 +5,14 @@
 # kernel default fq_codel on eth0-3 every routed flow fell back to SFE
 # (software). The PPE queues in hardware, so noqueue is the intended setup.
 # Checked on the unit 2026-11-13: PPE accelerated count 0 -> >0.
-[ "$ACTION" = add ] || exit 0
+# Also handle ACTION=move because pppd creates ppp0 (add) and renames it to
+# pppoe-* (move); without move, PPPoE interfaces kept fq_codel and triggered
+# E2E_HOST_ASSIST_QDISC -> ppe_drv_v4_conn_fill() rejection for Wi-Fi flows.
+[ "$ACTION" = add ] || [ "$ACTION" = move ] || exit 0
 case "$DEVICENAME" in
 	eth[0-9]|eth[0-9].*|pppoe-*) ;;
 	*) exit 0 ;;
 esac
+command -v tc >/dev/null 2>&1 || exit 0
 tc qdisc replace dev "$DEVICENAME" root noqueue 2>/dev/null
 exit 0

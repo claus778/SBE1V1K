@@ -217,23 +217,59 @@ function renderControls(st, handlers) {
 function renderSummary(st) {
 	var ecm = st.ecm || {};
 	var ds = st.ppe_ds || {};
+	var drv = st.ppe_drv || {};
 	var sc = st.sysctl || {};
 	var mem = st.memory || {};
+	var ports = Array.isArray(st.ports) ? st.ports : [];
+
+	var v4Req = drv.v4_create_req || 0;
+	var v4FailConn = drv.v4_create_fail_conn || 0;
+	var v4FailDs = drv.v4_create_fail_invalid_ds_node || 0;
+	var v4FailRate = v4Req > 0 ? (v4FailConn * 100 / v4Req) : 0;
+	var highFail = (v4Req >= 20 && v4FailRate >= 30);
+
+	var badQdiscs = ports.filter(function(p) {
+		return p.qdisc && p.qdisc !== 'noqueue';
+	});
 
 	var ecmVal = !ecm.loaded
 		? [ badge('未加载', 'sbe-err') ]
 		: (ecm.ipv4_stopped === 1 && ecm.ipv6_stopped === 1)
 			? [ badge('已暂停', 'sbe-warn') ]
-			: [ badge('运行中', 'sbe-ok'), E('span', {}, 'DB %s · 接口 %s · 节点 %s'.format(num(ecm.conns), num(ecm.ifaces), num(ecm.nodes))) ];
+			: highFail
+				? [ badge('建流异常 (失败 %.0f%%)'.format(v4FailRate), 'sbe-warn'), E('span', {}, 'L3 流 %s · 失败 %s/%s · RFS %s'.format(num(drv.v4_l3_flows), num(v4FailConn), num(v4Req), num(drv.v4_create_rfs_req))) ]
+				: [ badge('运行中', 'sbe-ok'), E('span', {}, 'DB %s · 接口 %s · 节点 %s'.format(num(ecm.conns), num(ecm.ifaces), num(ecm.nodes))) ];
 
-	var dsVal = ds.enabled
-		? [ badge('已启用', 'sbe-ok'), E('span', {}, ds.nodes != null ? '%d 节点'.format(ds.nodes) : '') ]
-		: [ badge('未启用', 'sbe-warn') ];
+	var dsVal = !ds.enabled
+		? [ badge('未启用', 'sbe-warn') ]
+		: (ds.nodes === 0)
+			? [ badge('已启用 (0 节点)', 'sbe-warn') ]
+			: [ badge('已启用', 'sbe-ok'), E('span', {}, ds.nodes != null ? '%d 节点'.format(ds.nodes) : '') ];
 
 	var fw4Conflict = !!(sc.fw4_sw_flow || sc.fw4_hw_flow);
 	var fw4Val = fw4Conflict
 		? [ badge('fw4 冲突', 'sbe-err'), E('span', {}, '请关闭防火墙流卸载') ]
 		: [ badge('PPE 独占', 'sbe-ok') ];
+
+	var qdiscVal;
+	if (st.tc_present === false) {
+		qdiscVal = [ badge('缺少 tc 工具', 'sbe-err'), E('span', {}, '无法设置 noqueue，PPE 会退化/拒接') ];
+	} else if (badQdiscs.length > 0) {
+		qdiscVal = [
+			badge('非 noqueue 队列', 'sbe-warn'),
+			E('span', {}, badQdiscs.map(function(p) { return p.name + ':' + p.qdisc; }).join(' · '))
+		];
+	} else if (highFail) {
+		qdiscVal = [
+			badge('PPE 失败率 %.0f%%'.format(v4FailRate), 'sbe-warn'),
+			E('span', {}, 'conn 失败 %s (DS 无效 %s)'.format(num(v4FailConn), num(v4FailDs)))
+		];
+	} else {
+		qdiscVal = [
+			badge('noqueue 正常', 'sbe-ok'),
+			E('span', {}, '硬件 L3 %s · DS %s · 失败 %s/%s'.format(num(drv.v4_l3_flows), num(drv.v4_ds_flows), num(v4FailConn), num(v4Req)))
+		];
+	}
 
 	var bufOk = (sc.rmem_max >= 16777216 && sc.wmem_max >= 16777216);
 	var bufVal = [
@@ -251,6 +287,7 @@ function renderSummary(st) {
 		[ 'ECM 引擎', ecmVal ],
 		[ 'Wi-Fi 7 PPE-DS', dsVal ],
 		[ '加速归属', fw4Val ],
+		[ '队列与硬件健康', qdiscVal ],
 		[ 'Socket 缓冲 / RPS', bufVal ],
 		[ '系统内存详情', memVal ]
 	];
@@ -300,9 +337,11 @@ function renderPorts(st) {
 
 	return E('div', { 'class': 'sbe-table-wrap' }, [
 		E('table', { 'class': 'table cbi-section-table sbe-rtable' }, [ head ].concat(ports.map(function(p) {
-			var up = (p.operstate === 'up');
+			var up = (p.operstate === 'up' || (p.operstate === 'unknown' && p.label === 'PPPoE'));
 			var speedStr = p.speed ? (p.speed >= 1000 ? '%.1fG'.format(p.speed / 1000) : '%dM'.format(p.speed)) : '-';
-			var qdiscNode = !p.qdisc ? '-' : badge(p.qdisc, p.qdisc === 'noqueue' ? 'sbe-ok' : 'sbe-warn');
+			var qdiscNode = !p.qdisc
+				? (st.tc_present === false ? badge('缺 tc', 'sbe-err') : '-')
+				: badge(p.qdisc, p.qdisc === 'noqueue' ? 'sbe-ok' : 'sbe-warn');
 			var cells = [
 				E('strong', p.name + ' (' + p.label + ')'),
 				p.label,
@@ -447,10 +486,12 @@ return view.extend({
 					dom.content(detailBox, [
 						E('h4', {}, 'PPE-DS 节点'),
 						E('pre', { 'class': 'sbe-pre' }, d.ppe_ds_node_info || '无数据'),
-						E('h4', { 'style': 'margin-top:10px' }, 'PPE IPv4 异常'),
+						E('h4', { 'style': 'margin-top:10px' }, 'PPE IPv4 异常 (stats/ecm_ppe_v4_exception_stats)'),
 						E('pre', { 'class': 'sbe-pre' }, d.ppe_v4_exceptions || '无数据'),
-						E('h4', { 'style': 'margin-top:10px' }, 'PPE IPv6 异常'),
-						E('pre', { 'class': 'sbe-pre' }, d.ppe_v6_exceptions || '无数据')
+						E('h4', { 'style': 'margin-top:10px' }, 'PPE IPv6 异常 (stats/ecm_ppe_v6_exception_stats)'),
+						E('pre', { 'class': 'sbe-pre' }, d.ppe_v6_exceptions || '无数据'),
+						E('h4', { 'style': 'margin-top:10px' }, 'PPE 驱动统计 (common_stats)'),
+						E('pre', { 'class': 'sbe-pre' }, d.ppe_common_stats || '无数据')
 					]);
 				});
 			})
@@ -478,7 +519,7 @@ return view.extend({
 				counterBox
 			]),
 			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, '有线网口'),
+				E('h3', {}, '有线与 PPPoE 网口'),
 				portsBox
 			]),
 			detailBox

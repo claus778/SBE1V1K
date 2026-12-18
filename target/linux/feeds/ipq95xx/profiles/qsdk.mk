@@ -5,7 +5,7 @@ define Profile/SBE1V1K
 	PACKAGES:= \
 		luci openssl-util \
 		wififw_mount_script rproc-fw-mount kmod-bootconfig \
-		ethtool ip-full ip-bridge conntrack nftables \
+		ethtool ip-full ip-bridge tc-tiny conntrack nftables \
 		kmod-nft-netdev kmod-nft-offload \
 		kmod-nf-nathelper-extra kmod-nf-nathelper \
 		kmod-gre6 iperf3 \

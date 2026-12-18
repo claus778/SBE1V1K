@@ -1,0 +1,21 @@
+#!/bin/sh
+# SBE1V1K: enforce root noqueue after interface activation (ifup/ifupdate).
+# Complements hotplug.d/net/25-sbe-noqueue for PPPoE redials and VLAN devices
+# whose default fq_codel may be attached on dev_activate().
+[ "$ACTION" = ifup ] || [ "$ACTION" = ifupdate ] || exit 0
+command -v tc >/dev/null 2>&1 || exit 0
+
+apply_noqueue() {
+	case "$1" in
+		eth[0-9]|eth[0-9].*|pppoe-*)
+			[ -e "/sys/class/net/$1" ] && tc qdisc replace dev "$1" root noqueue 2>/dev/null || true
+			;;
+	esac
+}
+
+[ -n "$DEVICE" ] && apply_noqueue "$DEVICE"
+[ -n "$L3_DEVICE" ] && [ "$L3_DEVICE" != "$DEVICE" ] && apply_noqueue "$L3_DEVICE"
+for p in /sys/class/net/eth[0-9] /sys/class/net/eth[0-9].* /sys/class/net/pppoe-*; do
+	[ -e "$p" ] && apply_noqueue "${p##*/}"
+done
+exit 0
