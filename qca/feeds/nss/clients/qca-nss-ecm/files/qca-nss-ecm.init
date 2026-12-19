@@ -150,10 +150,11 @@ load_ecm() {
 
 	local kernel_version=$(uname -r)
 
-	[ -e "/lib/modules/$kernel_version/qca-wifi-nss-plugins.ko" ] && {
-		[ -d /sys/module/qca_wifi_nss_plugins ] || [ -f /tmp/.wifi-config-done ] ||
-		[ -f /lib/modules/$kernel_version/ath.ko ] && insmod qca-wifi-nss-plugins
-	}
+	if [ -e "/lib/modules/$kernel_version/qca-wifi-nss-plugins.ko" ] &&
+	   [ ! -d /sys/module/qca_wifi_nss_plugins ] &&
+	   [ -f "/lib/modules/$kernel_version/ath.ko" ]; then
+		modprobe qca-wifi-nss-plugins
+	fi
 
 	echo 0 > /sys/kernel/debug/ecm/front_end_ipv4_stop
 	echo 0 > /sys/kernel/debug/ecm/front_end_ipv6_stop

@@ -116,9 +116,19 @@ function get_ppe_drv_stats() {
 		v4_create_fail: true,
 		v4_create_fail_conn: true,
 		v4_create_fail_invalid_ds_node: true,
+		v4_create_fail_invalid_rx_if: true,
+		v4_create_fail_invalid_tx_if: true,
+		v4_create_fail_invalid_rx_port: true,
+		v4_create_fail_invalid_tx_port: true,
+		v4_create_fail_bridge_noexist: true,
+		v4_create_fail_vlan_filter: true,
+		v4_create_fail_bridge_nat: true,
+		v4_create_fail_snat_dnat: true,
+		v4_create_fail_inner_vlan_pcp: true,
 		v4_create_rfs_req: true,
 		v6_create_req: true,
-		v6_create_fail_conn: true
+		v6_create_fail_conn: true,
+		v6_create_fail_invalid_ds_node: true
 	};
 	for (let line in split(raw, /\n/)) {
 		if (index(line, 'PPE stats:') >= 0) {
@@ -201,7 +211,7 @@ function get_nss_status() {
 	const ppe_v6 = read_int('/sys/kernel/debug/ecm/ecm_ppe_ipv6/accelerated_count');
 	const sfe_v4 = read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv4/accelerated_count');
 	const sfe_v6 = read_int('/sys/kernel/debug/ecm/ecm_sfe_ipv6/accelerated_count');
-	const ecm_loaded = (ppe_v4 != null || ppe_v6 != null || sfe_v4 != null || access('/sys/module/ecm'));
+	const ecm_loaded = (ppe_v4 != null || ppe_v6 != null || sfe_v4 != null || sfe_v6 != null || access('/sys/module/ecm'));
 
 	const ds_param = read_str('/sys/module/ath12k/parameters/ppe_ds_enable');
 	const ppe_ds_enabled = (ds_param == 'Y' || ds_param == '1');
@@ -230,6 +240,7 @@ function get_nss_status() {
 			conns: ecm_conns != null ? ecm_conns : ecm_conns_fallback,
 			ifaces: read_int('/sys/kernel/debug/ecm/ecm_db/iface_count'),
 			nodes: read_int('/sys/kernel/debug/ecm/ecm_db/node_count'),
+			wifi_plugin_loaded: !!access('/sys/module/qca_wifi_nss_plugins'),
 			sfe_fast_xmit: read_int('/proc/sys/net/ecm/sfe_fast_xmit_enable')
 		},
 		ppe: {

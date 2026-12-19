@@ -32,7 +32,7 @@ define KernelPackage/qca-wifi-nss-plugins
 ifeq ($(CONFIG_TARGET_echo_cpe),y)
  DEPENDS:=+PACKAGE_kmod-ath12k:kmod-ath12k
 else
- DEPENDS:=+kmod-qca-nss-ecm +kmod-qca-nss-ppe \
+ DEPENDS:=+kmod-qca-nss-ecm +kmod-qca-nss-ppe +kmod-qca-nss-ppe-ds \
 	  +PACKAGE_kmod-qca-wifi-unified-profile:kmod-qca-wifi \
 	  +PACKAGE_kmod-qca-wifi-lowmem-profile:kmod-qca-wifi \
 	  +PACKAGE_kmod-ath12k:kmod-ath12k
@@ -48,11 +48,8 @@ EXTRA_CFLAGS+= \
 			  -I$(STAGING_DIR)/usr/include/qca-wifi \
 			  -I$(STAGING_DIR)/usr/include/qca-nss-ecm \
 			  -I$(STAGING_DIR)/usr/include/qca-nss-ppe \
-			  -I$(STAGING_DIR)/usr/include/mac80211/uapi/linux
-
-ifeq ($(CONFIG_TARGET_echo_cpe),y)
-EXTRA_CFLAGS+= -I$(STAGING_DIR)/usr/include/
-endif
+			  -I$(STAGING_DIR)/usr/include/mac80211/uapi/linux \
+			  -I$(STAGING_DIR)/usr/include/
 
 ifneq ($(CONFIG_PACKAGE_kmod-ath),)
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_OPEN_PROFILE_ENABLE=y
@@ -65,7 +62,9 @@ MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_ECM_EMESH=y
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_ECM_FSE=y
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_ECM_NL=y
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_ECM_WIFI_CLASSIFIER=y
+ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-mscs),)
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_MSCS=y
+endif
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_PPE=y
 MAKE_OPTS+=QCA_WIFI_NSS_PLUGINS_PPEDS=y
 EXTRA_CFLAGS+= -Wall -Werror

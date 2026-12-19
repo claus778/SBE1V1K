@@ -16,7 +16,7 @@ define Profile/SBE1V1K
 		$(SWITCH_SSDK_NOHNAT_PKGS) $(QCA_PHY_PKGS) \
 		-kmod-qcom-lnx-phy-macsec -kmod-macsec \
 		$(QCA_ECM_STANDARD) kmod-qca-nss-flowmgr kmod-qca-nss-sfe \
-		$(NSS_PLUGINS) $(ATH_CLIENT) $(EMESH_SP) \
+		$(NSS_PLUGINS) $(WIFI_OPEN_NSS_PLGN_PKGS) $(ATH_CLIENT) $(EMESH_SP) \
 		kmod-macvlan
 endef
 

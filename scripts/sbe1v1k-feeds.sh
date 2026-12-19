@@ -25,6 +25,7 @@ PATCH_HASH=$(cat feeds.conf.default sbe-patches/feeds/packages/*.patch sbe-patch
 if [ "$FORCE_UPDATE" = 0 ] && [ "$NEED_CLONE" = 0 ] && \
    [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null)" = "$PATCH_HASH" ] && \
    [ -L package/feeds/qca_nss/qca-ssdk ] && [ -L package/feeds/qca_wlan_open/mac80211 ] && \
+   [ -L package/feeds/qca_wlan_open/qca-wifi-nss-plugins ] && \
    [ -L package/feeds/qca_hostapd/hostapd ]; then
 	echo "feeds: already patched & installed (pass --update to refresh)"
 	exit 0

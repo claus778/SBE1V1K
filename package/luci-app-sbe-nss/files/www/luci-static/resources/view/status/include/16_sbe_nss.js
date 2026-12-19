@@ -27,19 +27,22 @@ return baseclass.extend({
 		var ports = Array.isArray(st.ports) ? st.ports : [];
 
 		var warnNotes = [];
+		if (ecm.loaded && ecm.wifi_plugin_loaded === false)
+			warnNotes.push('缺少 qca_wifi_nss_plugins');
 		if (st.tc_present === false)
 			warnNotes.push('缺少 tc');
 		var badQdiscs = ports.filter(function(p) { return p.qdisc && p.qdisc !== 'noqueue'; });
 		if (badQdiscs.length > 0)
 			warnNotes.push('非 noqueue: ' + badQdiscs.map(function(p) { return p.name + '(' + p.qdisc + ')'; }).join(', '));
-		var v4Req = drv.v4_create_req || 0;
-		var v4FailConn = drv.v4_create_fail_conn || 0;
-		if (v4Req >= 20 && (v4FailConn * 100 / v4Req) >= 30)
-			warnNotes.push('建流失败 %.0f%%'.format(v4FailConn * 100 / v4Req));
+		var v4Req = drv.v4_create_req;
+		var v4FailConn = drv.v4_create_fail_conn;
+		if (v4Req >= 20 && v4FailConn != null && (v4FailConn * 100 / v4Req) >= 30)
+			warnNotes.push('IPv4 连接填充失败 %.0f%%'.format(v4FailConn * 100 / v4Req));
 
+		var sfeTotal = sfe.v4_total == null && sfe.v6_total == null ? '-' : (sfe.v4_total || 0) + (sfe.v6_total || 0);
 		var ppeStr = ecm.loaded
-			? 'IPv4 %d · IPv6 %d · SFE %d%s'.format(
-				ppe.v4_total || 0, ppe.v6_total || 0, (sfe.v4_total || 0) + (sfe.v6_total || 0),
+			? 'IPv4 %s · IPv6 %s · SFE %s%s'.format(
+				ppe.v4_total == null ? '-' : ppe.v4_total, ppe.v6_total == null ? '-' : ppe.v6_total, sfeTotal,
 				warnNotes.length ? (' [告警: ' + warnNotes.join(' / ') + ']') : '')
 			: '未加载';
 		var dsStr = ds.enabled

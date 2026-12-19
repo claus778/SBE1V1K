@@ -108,7 +108,7 @@ function renderKpis(st) {
 	var sfe = st.sfe || {};
 	var ct = st.conntrack || {};
 	var mem = st.memory || {};
-	var sfeTotal = (sfe.v4_total || 0) + (sfe.v6_total || 0);
+	var sfeTotal = sfe.v4_total == null && sfe.v6_total == null ? null : (sfe.v4_total || 0) + (sfe.v6_total || 0);
 	var memPct = (mem.total_kb > 0) ? (mem.used_kb * 100 / mem.total_kb) : 0;
 
 	return E('div', { 'class': 'sbe-kpi-grid' }, [
@@ -124,7 +124,7 @@ function renderKpis(st) {
 		]),
 		E('div', { 'class': 'sbe-kpi' }, [
 			E('div', { 'class': 'sbe-kpi-label' }, 'SFE / Conntrack'),
-			E('div', { 'class': 'sbe-kpi-val' }, '%s / %s'.format(String(sfeTotal), num(ct.count))),
+			E('div', { 'class': 'sbe-kpi-val' }, '%s / %s'.format(num(sfeTotal), num(ct.count))),
 			E('div', { 'class': 'sbe-kpi-sub' }, '上限 %s'.format(num(ct.max)))
 		]),
 		E('div', { 'class': 'sbe-kpi' }, [
@@ -222,11 +222,39 @@ function renderSummary(st) {
 	var mem = st.memory || {};
 	var ports = Array.isArray(st.ports) ? st.ports : [];
 
-	var v4Req = drv.v4_create_req || 0;
-	var v4FailConn = drv.v4_create_fail_conn || 0;
-	var v4FailDs = drv.v4_create_fail_invalid_ds_node || 0;
-	var v4FailRate = v4Req > 0 ? (v4FailConn * 100 / v4Req) : 0;
+	var v4Req = drv.v4_create_req;
+	var v4FailConn = drv.v4_create_fail_conn;
+	var v4FailDs = drv.v4_create_fail_invalid_ds_node;
+	var failParts = [];
+	var failMap = [
+		[ 'DS 无效', v4FailDs ],
+		[ 'rx_if', drv.v4_create_fail_invalid_rx_if ],
+		[ 'tx_if', drv.v4_create_fail_invalid_tx_if ],
+		[ 'rx_port', drv.v4_create_fail_invalid_rx_port ],
+		[ 'tx_port', drv.v4_create_fail_invalid_tx_port ],
+		[ 'bridge', drv.v4_create_fail_bridge_noexist ],
+		[ 'vlan', drv.v4_create_fail_vlan_filter ],
+		[ 'br_nat', drv.v4_create_fail_bridge_nat ],
+		[ 'snat+dnat', drv.v4_create_fail_snat_dnat ],
+		[ 'pcp', drv.v4_create_fail_inner_vlan_pcp ]
+	];
+	var knownFail = 0;
+	var complete = true;
+	failMap.forEach(function(pair) {
+		if (pair[1] == null)
+			complete = false;
+		else if (pair[1] > 0) {
+			knownFail += Number(pair[1]);
+			failParts.push(pair[0] + ' ' + num(pair[1]));
+		}
+	});
+	// Older rpcd versions may omit some reasons. Don't classify missing counters as other.
+	if (complete && v4FailConn > knownFail)
+		failParts.push('其他 ' + num(v4FailConn - knownFail));
+	var failDetail = failParts.length ? failParts.join(' · ') : (v4FailConn === 0 ? '无连接填充失败' : '原因明细不可用');
+	var v4FailRate = v4Req > 0 && v4FailConn != null ? (v4FailConn * 100 / v4Req) : 0;
 	var highFail = (v4Req >= 20 && v4FailRate >= 30);
+	var missingWifiPlugin = !!(ecm.loaded && ecm.wifi_plugin_loaded === false);
 
 	var badQdiscs = ports.filter(function(p) {
 		return p.qdisc && p.qdisc !== 'noqueue';
@@ -237,7 +265,7 @@ function renderSummary(st) {
 		: (ecm.ipv4_stopped === 1 && ecm.ipv6_stopped === 1)
 			? [ badge('已暂停', 'sbe-warn') ]
 			: highFail
-				? [ badge('建流异常 (失败 %.0f%%)'.format(v4FailRate), 'sbe-warn'), E('span', {}, 'L3 流 %s · 失败 %s/%s · RFS %s'.format(num(drv.v4_l3_flows), num(v4FailConn), num(v4Req), num(drv.v4_create_rfs_req))) ]
+				? [ badge('IPv4 连接填充失败 %.0f%%'.format(v4FailRate), 'sbe-warn') ]
 				: [ badge('运行中', 'sbe-ok'), E('span', {}, 'DB %s · 接口 %s · 节点 %s'.format(num(ecm.conns), num(ecm.ifaces), num(ecm.nodes))) ];
 
 	var dsVal = !ds.enabled
@@ -245,6 +273,8 @@ function renderSummary(st) {
 		: (ds.nodes === 0)
 			? [ badge('已启用 (0 节点)', 'sbe-warn') ]
 			: [ badge('已启用', 'sbe-ok'), E('span', {}, ds.nodes != null ? '%d 节点'.format(ds.nodes) : '') ];
+	if (missingWifiPlugin)
+		dsVal.push(badge('缺少 qca_wifi_nss_plugins', 'sbe-err'));
 
 	var fw4Conflict = !!(sc.fw4_sw_flow || sc.fw4_hw_flow);
 	var fw4Val = fw4Conflict
@@ -259,17 +289,17 @@ function renderSummary(st) {
 			badge('非 noqueue 队列', 'sbe-warn'),
 			E('span', {}, badQdiscs.map(function(p) { return p.name + ':' + p.qdisc; }).join(' · '))
 		];
-	} else if (highFail) {
-		qdiscVal = [
-			badge('PPE 失败率 %.0f%%'.format(v4FailRate), 'sbe-warn'),
-			E('span', {}, 'conn 失败 %s (DS 无效 %s)'.format(num(v4FailConn), num(v4FailDs)))
-		];
+	} else if (!ports.length || ports.some(function(p) { return !p.qdisc; })) {
+		qdiscVal = [ badge('队列信息不完整', 'sbe-warn') ];
 	} else {
-		qdiscVal = [
-			badge('noqueue 正常', 'sbe-ok'),
-			E('span', {}, '硬件 L3 %s · DS %s · 失败 %s/%s'.format(num(drv.v4_l3_flows), num(drv.v4_ds_flows), num(v4FailConn), num(v4Req)))
-		];
+		qdiscVal = [ badge('noqueue 正常', 'sbe-ok') ];
 	}
+
+	var v4Val = [ E('span', {}, 'L3 %s · DS %s · RFS %s · 连接填充失败/请求 %s/%s'.format(
+		num(drv.v4_l3_flows), num(drv.v4_ds_flows), num(drv.v4_create_rfs_req), num(v4FailConn), num(v4Req))),
+		E('span', {}, failDetail) ];
+	var v6Val = [ E('span', {}, 'L3 %s · DS %s · 连接填充失败/请求 %s/%s · DS 无效 %s'.format(
+		num(drv.v6_l3_flows), num(drv.v6_ds_flows), num(drv.v6_create_fail_conn), num(drv.v6_create_req), num(drv.v6_create_fail_invalid_ds_node))) ];
 
 	var bufOk = (sc.rmem_max >= 16777216 && sc.wmem_max >= 16777216);
 	var bufVal = [
@@ -287,7 +317,9 @@ function renderSummary(st) {
 		[ 'ECM 引擎', ecmVal ],
 		[ 'Wi-Fi 7 PPE-DS', dsVal ],
 		[ '加速归属', fw4Val ],
-		[ '队列与硬件健康', qdiscVal ],
+		[ '网口队列', qdiscVal ],
+		[ 'PPE IPv4 建流', v4Val ],
+		[ 'PPE IPv6 建流', v6Val ],
 		[ 'Socket 缓冲 / RPS', bufVal ],
 		[ '系统内存详情', memVal ]
 	];
